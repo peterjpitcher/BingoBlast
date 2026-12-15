@@ -22,12 +22,12 @@ project: anchor-bingo
 
 | Metric | Count |
 |--------|------:|
-| Total `.ts` / `.tsx` files in `src/` | about 130 (incl. tests and shared `lib/` helpers) |
+| Total `.ts` / `.tsx` files in `src/` | about 170 (incl. tests and shared `lib/` helpers) |
 | App Router pages (`page.tsx`) | 22 |
 | API routes (`route.ts`) | 7 |
 | Layouts (`layout.tsx`) | 2 (root and admin) |
 | Server action files (`'use server'`) | 7 |
-| Components (in `src/components/`) | 9 |
+| Components (in `src/components/`, incl. `display/`, `host/`, `ui/`) | 19 |
 
 ## Top-Level `src/` Layout
 
@@ -42,8 +42,9 @@ src/
 │   ├── play/        # Public follow-along link behind the TV QR code
 │   ├── player/      # Public mobile follower view (read-only mirror)
 │   └── page.tsx     # Public landing
-├── components/      # Shared UI (Header, LayoutContent, ConnectionBanner, ui/)
+├── components/      # Shared UI (header, layout-content, display/, host/, ui/)
 ├── hooks/           # use-build-check, use-error-recovery, use-realtime-channel, use-split-view
+│                    # (wake lock and connection health come from the kit)
 ├── lib/             # game-state-version, prize-validation, win-stages,
 │                    # log-error, jackpot, snowball, reveal-queue, utils, ...
 │   ├── auth/        # server.ts, routes.ts, staff-role.ts
