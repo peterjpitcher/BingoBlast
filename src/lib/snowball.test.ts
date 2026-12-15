@@ -12,6 +12,7 @@ import {
   getSnowballCallsRemaining,
   getSnowballWindowStatus,
   isSnowballJackpotEligible,
+  isSnowballPotUnknown,
 } from './snowball';
 
 test('the window is open before the last qualifying call', () => {
@@ -77,4 +78,22 @@ test('formatPounds is formatPoundsAmount without the pound sign', () => {
 test('a non-finite amount renders as zero rather than as NaN on the pub TV', () => {
   assert.equal(formatPounds(Number.NaN), '0');
   assert.equal(formatPounds(Number.POSITIVE_INFINITY), '0');
+});
+
+test('a linked pot that has not been read blocks a Full House, whether it is loading or failed', () => {
+  // Loading and failed look the same from here on purpose: either way nobody
+  // has been asked whether the winner is eligible for the jackpot.
+  assert.equal(isSnowballPotUnknown({ isEligibilityStage: true, potId: 'pot-1', isPotLoaded: false }), true);
+});
+
+test('a pot that has been read blocks nothing', () => {
+  assert.equal(isSnowballPotUnknown({ isEligibilityStage: true, potId: 'pot-1', isPotLoaded: true }), false);
+});
+
+test('a snowball game with no pot linked still records its Full House', () => {
+  assert.equal(isSnowballPotUnknown({ isEligibilityStage: true, potId: null, isPotLoaded: false }), false);
+});
+
+test('other stages and other games never wait for the pot', () => {
+  assert.equal(isSnowballPotUnknown({ isEligibilityStage: false, potId: 'pot-1', isPotLoaded: false }), false);
 });

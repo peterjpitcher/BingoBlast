@@ -19,7 +19,7 @@ import { useWakeLock, useConnectionHealth, ConnectionBanner } from '@anchor-nigh
 import { useRealtimeChannel } from '@/hooks/use-realtime-channel';
 import { useBuildCheck } from '@/hooks/use-build-check';
 import { NewVersionBanner } from '@/components/new-version-banner';
-import { formatPounds, getSnowballCallsLabel, getSnowballCallsRemaining, isSnowballJackpotEligible } from '@/lib/snowball';
+import { formatPounds, getSnowballCallsLabel, getSnowballCallsRemaining, isSnowballJackpotEligible, isSnowballPotUnknown } from '@/lib/snowball';
 import { isFreshGameState } from '@/lib/game-state-version';
 import { getRequiredSelectionCountForStage } from '@/lib/win-stages';
 import { logError } from '@/lib/log-error';
@@ -463,6 +463,13 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
     // window still open. There used to be an effect auto-ticking eligibility here
     // and another resetting it in handleCheckWin, and the two fought each other.
     const isSnowballChoiceRequired = isSnowballEligibilityStage && isSnowballJackpotWindowOpen;
+    // While the pot has not been read, the choice above cannot be asked for, so
+    // nothing may be recorded either: still loading counts, not only a failure.
+    const isRecordingBlockedByPot = isSnowballPotUnknown({
+        isEligibilityStage: isSnowballEligibilityStage,
+        potId: game.snowball_pot_id,
+        isPotLoaded: currentSnowballPot !== null,
+    });
 
     // X4: a live (non-void) winner is already on record for the stage being
     // played. resumeGame refuses then, so the pad offers Continue to the next
@@ -1306,12 +1313,13 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             return;
         }
         // Money decision: never record a snowball Full House while the pot is
-        // unknown. With the pot unread, isSnowballChoiceRequired is false, so
-        // the guard below would wave the claim through with eligible = false and
-        // pay an ordinary prize for a jackpot win. Refusing is the only safe
-        // answer: the host can retry once the pot loads, and the attempt means
-        // retrying costs nothing.
-        if (isSnowballEligibilityStage && potLoadState === 'failed') {
+        // unknown, whether the read failed or is still running. With the pot
+        // unread, isSnowballChoiceRequired is false, so the guard below would
+        // wave the claim through with eligible = false and pay an ordinary
+        // prize for a jackpot win. Refusing is the only safe answer: the host
+        // can retry once the pot loads, and the attempt means retrying costs
+        // nothing. The button is disabled too; this is the second lock.
+        if (isRecordingBlockedByPot) {
             setActionError("Cannot record this yet: the snowball pot has not loaded, so eligibility cannot be judged. Check the connection and try again in a moment.");
             return;
         }
@@ -2810,7 +2818,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                             variant="primary"
                             size="sm"
                             onClick={() => handleRecordWinner()}
-                            disabled={isRecordingWinner || (isSnowballChoiceRequired && snowballEligibleChoice === null)}
+                            disabled={isRecordingWinner || isRecordingBlockedByPot || (isSnowballChoiceRequired && snowballEligibleChoice === null)}
                         >
                             {isRecordingWinner ? 'Recording…' : 'Confirm winner'}
                         </Button>
@@ -2824,6 +2832,11 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                         again, which is how a duplicate win got recorded. */}
                     {actionError && (
                         <HostAlert>{actionError}</HostAlert>
+                    )}
+                    {/* Says why Confirm winner is off. It clears by itself: the pot
+                        load retries until it answers. */}
+                    {isRecordingBlockedByPot && (
+                        <HostAlert>The snowball jackpot is still loading. Wait for it before recording this win.</HostAlert>
                     )}
                     <p className="text-anchor-sage">
                         Winners are recorded anonymously. Confirm the prize details below to log the win.
