@@ -4,6 +4,7 @@ import { Card, Badge, type BadgeVariant } from '@anchor-nights/kit/ui';
 import { formatPounds } from '@/lib/snowball';
 import { formatShortDateTimeInLondon } from '@/lib/dates';
 import type { Database } from '@/types/database';
+import { LoadFailed } from '../load-failed';
 
 type PotHistoryRow = Database['public']['Tables']['snowball_pot_history']['Row'] & {
   pot: Pick<Database['public']['Tables']['snowball_pots']['Row'], 'name'> | null;
@@ -11,6 +12,8 @@ type PotHistoryRow = Database['public']['Tables']['snowball_pot_history']['Row']
 
 interface PotHistoryProps {
   rows: PotHistoryRow[];
+  /** The history could not be read: say so instead of "No pot movements recorded yet". */
+  loadFailed?: boolean;
 }
 
 // The admin table (design handoff, section 6): small sage column heads over a
@@ -45,7 +48,7 @@ const CHANGE_LABEL: Record<string, ChangeLabel> = {
   reconstructed_rollover: { text: 'Rolled over (reconstructed)', variant: 'outline', className: 'border-dashed text-anchor-sage' },
 };
 
-export function PotHistory({ rows }: PotHistoryProps) {
+export function PotHistory({ rows, loadFailed = false }: PotHistoryProps) {
   return (
     <Card className="overflow-hidden">
       <div className="flex flex-col gap-2 border-b border-line-gold px-5 py-[18px]">
@@ -57,7 +60,9 @@ export function PotHistory({ rows }: PotHistoryProps) {
           are not a record made on the night.
         </p>
       </div>
-      {rows.length === 0 ? (
+      {loadFailed ? (
+        <LoadFailed />
+      ) : rows.length === 0 ? (
         <div className="flex flex-col gap-1.5 px-5 py-8">
           <p className="text-[15px] text-anchor-sage">No pot movements recorded yet.</p>
           <p className="max-w-lg text-[13px] text-anchor-sage">
