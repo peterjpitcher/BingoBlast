@@ -98,6 +98,14 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
     // outage. Collapsing the two into "currentSnowballPot is null" is what let a
     // failed request quietly withhold a jackpot.
     const [potLoadState, setPotLoadState] = useState<'not-applicable' | 'loading' | 'loaded' | 'failed'>('not-applicable');
+    // A game with no pot linked has no pot, whatever was loaded before. Reset
+    // here during render (react.dev, "Adjusting some state when a prop
+    // changes"); the pot effect below used to do it.
+    const hasLinkedSnowballPot = game.type === 'snowball' && !!game.snowball_pot_id;
+    if (!hasLinkedSnowballPot && (currentSnowballPot !== null || potLoadState !== 'not-applicable')) {
+        setCurrentSnowballPot(null);
+        setPotLoadState('not-applicable');
+    }
     const isSplit = useSplitView();
     const [isCallingNumber, setIsCallingNumber] = useState(false);
     const [actionError, setActionError] = useState<string | null>(null);
@@ -396,6 +404,18 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
     }, [game]);
 
     const [prizeDescription, setPrizeDescription] = useState(getPlannedPrize(initialGameState.current_stage_index));
+    // The host may edit the prize text; it goes back to the planned prize
+    // whenever the stage moves on or a new game prop arrives. Adjusted during
+    // render rather than in an effect (react.dev, "Adjusting some state when
+    // a prop changes"), keyed on the same two things the effect watched.
+    const [prizeDescriptionFor, setPrizeDescriptionFor] = useState({
+        stageIndex: currentGameState.current_stage_index,
+        game,
+    });
+    if (prizeDescriptionFor.stageIndex !== currentGameState.current_stage_index || prizeDescriptionFor.game !== game) {
+        setPrizeDescriptionFor({ stageIndex: currentGameState.current_stage_index, game });
+        setPrizeDescription(getPlannedPrize(currentGameState.current_stage_index));
+    }
 
     // Winner list fetchers, shared by the subscriptions below and by the void
     // control so a void refreshes both lists without waiting on Realtime.
@@ -519,11 +539,6 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
         }
     };
 
-    useEffect(() => {
-         
-        setPrizeDescription(getPlannedPrize(currentGameState.current_stage_index));
-    }, [currentGameState.current_stage_index, getPlannedPrize]);
-
     const currentNumber = currentGameState.called_numbers?.[currentGameState.numbers_called_count - 1] || null;
     const currentNickname = currentNumber ? getNumberNickname(currentNumber) : null;
     const lastNNumbers = (currentGameState.called_numbers || []).slice(-10, -1);
@@ -627,11 +642,9 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
      * needs.
      */
     useEffect(() => {
-        if (game.type !== 'snowball' || !game.snowball_pot_id) {
-            setCurrentSnowballPot(null);
-            setPotLoadState('not-applicable');
-            return;
-        }
+        // No pot linked: nothing to load. currentSnowballPot and potLoadState
+        // are reset to null and 'not-applicable' during render, above.
+        if (game.type !== 'snowball' || !game.snowball_pot_id) return;
 
         const potId = game.snowball_pot_id;
         let cancelled = false;
@@ -906,6 +919,8 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
         if (dismissedAttemptIdsRef.current.has(claimOnServer)) return;
         if (currentWinners.some((w) => w.client_request_id === claimOnServer)) return;
 
+        // A genuine sync: takes on the claim the server holds (refs, draft queue); moving it would change how a claim reopens.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         adoptClaim({
             attemptId: claimOnServer,
             claimNumbers: currentGameState.claim_numbers ?? [],
