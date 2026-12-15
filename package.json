@@ -15,6 +15,7 @@
     "test": "TZ=Europe/London node --test --import tsx --import ./tests/support/server-only-stub.mjs",
     "test:utc": "TZ=UTC node --test --import tsx --import ./tests/support/server-only-stub.mjs",
     "test:db": "bash supabase/tests/run.sh",
+    "test:e2e": "playwright test",
     "verify": "npm run lint && npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
@@ -29,6 +30,7 @@
     "zod": "^4.3.5"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@tailwindcss/postcss": "^4.1.18",
     "@types/node": "^25",
     "@types/react": "^19",
