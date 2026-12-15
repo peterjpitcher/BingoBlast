@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { ChevronLeft } from 'lucide-react';
 import { Database, GameType, WinStage, GameStatus } from '@/types/database';
@@ -67,11 +67,14 @@ const SESSION_STATUS_LABELS: Record<string, string> = {
 };
 
 export default function SessionDetail({ session, initialGames, snowballPots, winners }: SessionDetailProps) {
-  const [games, setGames] = useState<Game[]>(initialGames);
+  // The server's list, read straight from the prop: router.refresh() after a
+  // change hands down a new one, and nothing on this screen edits it locally.
+  const games = initialGames;
   const [showGameModal, setShowGameModal] = useState(false);
   const [editingGame, setEditingGame] = useState<Game | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  // Set with editingGame in each handler that opens or closes the form.
   const [backgroundColor, setBackgroundColor] = useState<string>('#ffffff');
 
   // Form state
@@ -110,14 +113,6 @@ export default function SessionDetail({ session, initialGames, snowballPots, win
     () => totalPaidOutPence(winners.filter((w) => w.is_void !== true)),
     [winners]
   );
-
-  useEffect(() => {
-    setGames(initialGames);
-  }, [initialGames]);
-
-  useEffect(() => {
-    setBackgroundColor(editingGame?.background_colour || '#ffffff');
-  }, [editingGame]);
 
   const nextIndex = games.length > 0 ? Math.max(...games.map(g => g.game_index)) + 1 : 1;
 

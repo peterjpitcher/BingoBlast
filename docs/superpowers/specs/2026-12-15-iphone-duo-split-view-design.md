@@ -280,6 +280,8 @@ All read in the code, none seen causing trouble on a real night.
 
 `package.json` now pins `eslint-plugin-react-hooks` to 7.0.1 with an `overrides` block (slice 2). The newer plugin flags seven existing effects, five in `game-control.tsx` and two in `src/app/admin/sessions/[id]/session-detail.tsx`. Every slice keeps the block. Fixing those effects and removing the block is a separate job for after slice 5, and needs Peter's yes first.
 
+**Done (15 December 2026, branch `refactor/react-hooks-effects`).** The block is gone and `eslint-plugin-react-hooks` is 7.1.1. Two of the seven had already gone with slice 5 (the winners reads). The admin session screen reads its games from the prop and drops a colour effect its handlers already covered; the host screen resets the prize text and the no-pot state during render; the claim recovery effect stays, with the rule switched off for that one line, because moving it would change how a claim reopens.
+
 - **Release each slice as soon as its checks pass. Nothing is held back for a date** (Peter, 15 December 2026). The one thing to check first is that nobody is playing: a read-only `select count(*) from game_states where status = 'in_progress'` on production must be 0.
 - Each slice: gates green, pull request, CI green, look at the Vercel preview, merge, then check production is serving that exact commit and open `/host`, `/tv` and `/play`.
 - To undo a slice, revert its pull request. No database change means a revert is complete.
