@@ -10,6 +10,8 @@ import type { ClaimSnapshot } from '@/app/host/claim-action-types';
 import type { ActionFailureCode, ActionResult } from '@/types/actions';
 import { CLAIM_DRAFT_FLUSH_TIMEOUT_MS, createClaimDraftQueue, type ClaimDraftQueue, type ClaimDraftQueueState } from '@/lib/claim-draft-queue';
 import { createPollRunner } from '@/lib/poll-runner';
+import { createRetryingRead } from '@/lib/retrying-read';
+import { explainUnreachable, SIGNED_OUT_MESSAGE } from '@/lib/explain-unreachable';
 import { describeWinnerTotal, winnerTotalPence } from '@/lib/money';
 import { Check, Coffee, Flag, Pause, TriangleAlert, Trophy, Undo2, X } from 'lucide-react';
 import { Button, Card, Badge, Kicker, Modal, Sheet, Input, HoldButton, fieldClass, fieldLabelClass } from '@anchor-nights/kit/ui';
@@ -138,6 +140,16 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
     // The recovery below must not reopen a claim that is already a recorded
     // winner, so it waits until this game's winners have been read once.
     const [winnersLoaded, setWinnersLoaded] = useState(false);
+    // Either winners read is failing and retrying by itself (slice 5c). While
+    // it is, the screen says so instead of showing a count that may be wrong.
+    const [gameWinnersFailing, setGameWinnersFailing] = useState(false);
+    const [sessionWinnersFailing, setSessionWinnersFailing] = useState(false);
+    const isWinnersLoadFailing = gameWinnersFailing || sessionWinnersFailing;
+    // Why the claim on this screen was closed without the host closing it
+    // (slice 5a): finished on another device, or another host took over. A
+    // plain status line at the top of the control pane, cleared by the next
+    // button press.
+    const [claimClosedNotice, setClaimClosedNotice] = useState<string | null>(null);
 
     // The claim ATTEMPT (spec 5.2). Minted on this phone when the host taps
     // Check Claim or Check another claimant, stored by begin_claim_check, and
@@ -156,6 +168,15 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
     // Attempts this tab has finished with (recorded, or closed by the host once
     // the stage was won), so the recovery below does not keep reopening them.
     const dismissedAttemptIdsRef = useRef<Set<string>>(new Set());
+    // The attempt this screen has seen the server holding (slice 5a). Only an
+    // attempt seen there can be "no longer held": a claim this screen has just
+    // started, before the server's row has caught up, must not be closed.
+    const claimSeenOnServerRef = useRef<string | null>(null);
+    // The attempt this screen asked the server to end when the reply was lost
+    // (resume, skip, continue, end game). If the server did end it, the claim
+    // closes here quietly: this screen finished it, so "finished on another
+    // device" would be untrue.
+    const endingAttemptIdRef = useRef<string | null>(null);
     // Where a finishing move was heading when the snowball pot did not settle
     // (X6): the host sees the retry banner first, then carries on from it.
     const [pendingRedirect, setPendingRedirect] = useState<string | null>(null);
@@ -301,7 +322,49 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
         [supabase, gameId],
     );
 
-  useWakeLock();
+    // Keeps the screen awake. When the phone will not hold the lock, the host
+    // is told once, quietly (slice 5d); nothing is lost if it does sleep,
+    // because the game is on the server and the TV runs by itself.
+    const { isLocked: isScreenKeptAwake, error: wakeLockError } = useWakeLock();
+    const showWakeLockWarning = wakeLockError !== null && !isScreenKeptAwake;
+
+    /**
+     * Shows `fallback`, the "Could not reach the server" message, at once, then
+     * swaps it for the signed-out message if that is the real reason (slice 5b).
+     * The swap happens only while `fallback` is still showing, so a later tap
+     * or a newer error is never overwritten, and the button that failed is
+     * never held waiting on the check.
+     */
+    const showUnreachable = useCallback(
+        (show: React.Dispatch<React.SetStateAction<string | null>>, fallback: string) => {
+            show(fallback);
+            void explainUnreachable(supabase.auth, fallback).then((message) => {
+                if (message !== fallback) show((current) => (current === fallback ? message : current));
+            });
+        },
+        [supabase],
+    );
+    // Where the signed-out message sends the host: sign in, then straight back
+    // to this game.
+    const signInHref = `/login?next=${encodeURIComponent(`/host/${sessionId}/${gameId}`)}`;
+    /**
+     * An error's text, with the way to sign in when the host has been signed
+     * out. A span, so it sits inside a paragraph as well as an alert.
+     */
+    const errorText = (message: string): React.ReactNode =>
+        message === SIGNED_OUT_MESSAGE ? (
+            <span className="flex flex-col items-start gap-1">
+                <span>{message}</span>
+                <a
+                    href={signInHref}
+                    className="inline-flex min-h-11 items-center font-bold text-anchor-gold-bright underline underline-offset-4"
+                >
+                    Sign in
+                </a>
+            </span>
+        ) : (
+            message
+        );
 
     // Controller Locking Logic
     const isController = currentGameState.controlling_host_id === currentUserId;
@@ -321,7 +384,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             applyMutation(await takeControl(gameId), "Failed to take control.");
         } catch (err) {
             logError('host-control', err);
-            setActionError("Could not reach the server to take control. Check the connection and try again.");
+            showUnreachable(setActionError, "Could not reach the server to take control. Check the connection and try again.");
         } finally {
             setIsTakingControl(false);
         }
@@ -336,26 +399,59 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
 
     // Winner list fetchers, shared by the subscriptions below and by the void
     // control so a void refreshes both lists without waiting on Realtime.
-    const fetchGameWinners = useCallback(async () => {
-        const { data } = await supabase.from('winners').select('*').eq('game_id', gameId).order('created_at', { ascending: false });
-        if (data) {
-            setCurrentWinners(data);
-            setWinnersLoaded(true);
-        }
-    }, [supabase, gameId]);
+    //
+    // Each keeps its error now (slice 5c). A failed read used to leave the
+    // list as it was, so a stage that had been won showed "Winners & prizes
+    // (0)" and offered Resume calling. Now the screen says the winners could
+    // not be loaded, and the read retries after 2, 4 and 8 seconds, then every
+    // 8, until it answers. winnersLoaded still means a read that succeeded:
+    // the claim recovery below waits on it. Both reads turn off supabase-js's
+    // own retry (1, 2 and 4 seconds on a network error), which otherwise hid a
+    // failure for about 8 seconds and stacked under this schedule.
+    const gameWinnersRead = useMemo(
+        () => createRetryingRead({
+            read: async (isCurrent) => {
+                const { data, error } = await supabase.from('winners').select('*').eq('game_id', gameId).order('created_at', { ascending: false }).retry(false);
+                if (error || !data) {
+                    logError('host-control:winners', error ?? new Error('winners read returned no rows array'));
+                    return false;
+                }
+                if (isCurrent()) {
+                    setCurrentWinners(data);
+                    setWinnersLoaded(true);
+                }
+                return true;
+            },
+            onFailingChange: setGameWinnersFailing,
+        }),
+        [supabase, gameId],
+    );
+    const fetchGameWinners = useCallback(() => gameWinnersRead.run(), [gameWinnersRead]);
 
-    const fetchSessionWinners = useCallback(async () => {
-        const { data } = await supabase
-            .from('winners')
-            .select(`
-                *,
-                game:games (id, name, game_index)
-            `)
-            .eq('session_id', sessionId)
-            .order('created_at', { ascending: false });
-
-        if (data) setSessionWinners(data as SessionWinner[]);
-    }, [supabase, sessionId]);
+    const sessionWinnersRead = useMemo(
+        () => createRetryingRead({
+            read: async (isCurrent) => {
+                const { data, error } = await supabase
+                    .from('winners')
+                    .select(`
+                        *,
+                        game:games (id, name, game_index)
+                    `)
+                    .eq('session_id', sessionId)
+                    .order('created_at', { ascending: false })
+                    .retry(false);
+                if (error || !data) {
+                    logError('host-control:winners', error ?? new Error('session winners read returned no rows array'));
+                    return false;
+                }
+                if (isCurrent()) setSessionWinners(data as SessionWinner[]);
+                return true;
+            },
+            onFailingChange: setSessionWinnersFailing,
+        }),
+        [supabase, sessionId],
+    );
+    const fetchSessionWinners = useCallback(() => sessionWinnersRead.run(), [sessionWinnersRead]);
 
     const refreshWinnerLists = useCallback(async () => {
         await Promise.all([fetchGameWinners(), fetchSessionWinners()]);
@@ -381,13 +477,16 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
     // anon, so publishing it would push prize text and free-text void reasons to
     // every client. Explicit refresh is both narrower and more reliable, because
     // it does not depend on replication configuration being right.
+    // Each cleanup drops a waiting retry, so none outlives the screen.
     useEffect(() => {
         void fetchGameWinners();
-    }, [gameId, fetchGameWinners]);
+        return () => gameWinnersRead.cancel();
+    }, [gameId, fetchGameWinners, gameWinnersRead]);
 
     useEffect(() => {
         void fetchSessionWinners();
-    }, [sessionId, fetchSessionWinners]);
+        return () => sessionWinnersRead.cancel();
+    }, [sessionId, fetchSessionWinners, sessionWinnersRead]);
 
     const handleTogglePrize = async (winnerId: string, currentStatus: boolean) => {
         if (!canTogglePrize) return;
@@ -415,7 +514,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             }
         } catch (err) {
             logError('host-control', err);
-            setActionError("Could not reach the server to update prize status. Check the connection and try again.");
+            showUnreachable(setActionError, "Could not reach the server to update prize status. Check the connection and try again.");
             revert();
         }
     };
@@ -827,6 +926,54 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
         adoptClaim,
     ]);
 
+    // The other half of the recovery (slice 5a). With two devices signed in as
+    // the same host, Check claim on one opens the claim on the other through
+    // the effect above. When the first device finished the claim, the second
+    // kept it open with buttons that did nothing, and so did a host who lost
+    // control in the middle of a claim. Now:
+    //   - once the server no longer holds the attempt this screen has seen it
+    //     holding, the claim closes here with "finished on another device";
+    //   - if this host loses control while a claim is open, it closes with
+    //     "another host has taken over".
+    // Nothing closes while the server still holds the attempt (after a win is
+    // recorded the game stays paused until someone taps Continue), or while
+    // any request of this screen's own is running: the screen that finishes a
+    // claim clears it in its own handler, so it never sees the notice.
+    const isClaimOpenOnScreen =
+        claimAttemptId !== null || showValidationModal || showWinnerModal ||
+        showPostWinModal || missingLastBall !== null;
+    useEffect(() => {
+        const mine = claimAttemptIdRef.current;
+        if (mine !== null && claimOnServer === mine) claimSeenOnServerRef.current = mine;
+        if (isAnyRequestInFlight) return;
+
+        const closeClaim = (notice: string | null) => {
+            clearLocalClaim();
+            setShowValidationModal(false);
+            setShowWinnerModal(false);
+            setShowPostWinModal(false);
+            setSnowballEligibleChoice(null);
+            void refreshWinnerLists();
+            if (notice) setClaimClosedNotice(notice);
+        };
+
+        if (!isController) {
+            if (isClaimOpenOnScreen) closeClaim('Another host has taken over this game.');
+            return;
+        }
+        if (mine === null || claimSeenOnServerRef.current !== mine || claimOnServer === mine) return;
+        // Ended by this screen, with the reply lost: close quietly.
+        closeClaim(endingAttemptIdRef.current === mine ? null : 'This claim was finished on another device.');
+    }, [
+        claimOnServer,
+        claimAttemptId,
+        isController,
+        isAnyRequestInFlight,
+        isClaimOpenOnScreen,
+        clearLocalClaim,
+        refreshWinnerLists,
+    ]);
+
     const handleCallNextNumber = async () => {
         if (!isController || isCallingNumber) return;
         setIsCallingNumber(true);
@@ -861,7 +1008,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             // isCallingNumber true forever: the button stayed disabled reading
             // "CALLING..." with no error, and only a reload recovered it.
             logError('host-control', err);
-            setActionError("Could not reach the server to call the next number. Check the connection and tap again: if the ball did come out, tapping again will not draw a second one.");
+            showUnreachable(setActionError, "Could not reach the server to call the next number. Check the connection and tap again: if the ball did come out, tapping again will not draw a second one.");
         } finally {
             setIsCallingNumber(false);
         }
@@ -886,7 +1033,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             // screen, and the host could not tell a refused break from a lost
             // request. Starting or ending a break is safe to repeat.
             logError('host-control', err);
-            setActionError("Could not reach the server to change the break. Check the connection and try again.");
+            showUnreachable(setActionError, "Could not reach the server to change the break. Check the connection and try again.");
         } finally {
             setIsTogglingBreak(false);
         }
@@ -936,7 +1083,10 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             clearLocalClaim();
         } catch (err) {
             logError('host-control', err);
-            setActionError("Could not reach the server to move the game on. Check the connection and tap again: if it did save, tapping again will not skip a stage.");
+            // The reply was lost, not the request: if the server did end the claim, it
+            // closes here quietly (slice 5a).
+            endingAttemptIdRef.current = claimAttemptIdRef.current;
+            showUnreachable(setActionError, "Could not reach the server to move the game on. Check the connection and tap again: if it did save, tapping again will not skip a stage.");
         } finally {
             setIsAdvancing(false);
         }
@@ -978,7 +1128,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             continueAfterFinish(result.data?.redirectTo, potDidNotSettle);
         } catch (err) {
             logError('host-control', err);
-            setActionError("Could not reach the server to move to the next game. Check the connection and try again.");
+            showUnreachable(setActionError, "Could not reach the server to move to the next game. Check the connection and try again.");
         } finally {
             setIsMovingGame(false);
         }
@@ -1017,7 +1167,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             continueAfterFinish(result.data?.redirectTo, potDidNotSettle);
         } catch (err) {
             logError('host-control', err);
-            setActionError("Could not reach the server to move to the next game. Check the connection and try again.");
+            showUnreachable(setActionError, "Could not reach the server to move to the next game. Check the connection and try again.");
         } finally {
             setIsMovingGame(false);
         }
@@ -1056,7 +1206,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             continueAfterFinish(transitionResult.data?.redirectTo, potDidNotSettle);
         } catch (err) {
             logError('host-control', err);
-            setActionError("Could not reach the server to start the next game. Check the connection and try again.");
+            showUnreachable(setActionError, "Could not reach the server to start the next game. Check the connection and try again.");
         } finally {
             setIsSubmittingCashJackpot(false);
         }
@@ -1173,7 +1323,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
         } catch (err) {
             logError('host-control', err);
             // Safe to repeat: a check that did start is adopted on the next tap.
-            setActionError("Could not reach the server to start the claim check. Check the connection and tap Check claim again.");
+            showUnreachable(setActionError, "Could not reach the server to start the claim check. Check the connection and tap Check claim again.");
             setShowValidationModal(false);
         } finally {
             setIsPausing(false);
@@ -1254,7 +1404,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             // Safe to repeat: the same attempt with the same numbers returns the
             // verdict already given.
             logError('host-control', err);
-            setActionError("Could not reach the server to check that claim. Check the connection and tap Check win again.");
+            showUnreachable(setActionError, "Could not reach the server to check that claim. Check the connection and tap Check win again.");
         } finally {
             setIsCheckingWin(false);
         }
@@ -1286,7 +1436,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             await runClaimCheck(attemptId, selectedNumbers, false);
         } catch (err) {
             logError('host-control', err);
-            setActionError("Could not reach the server. Tap Yes again: the ball is only ever taken off once for this claim.");
+            showUnreachable(setActionError, "Could not reach the server. Tap Yes again: the ball is only ever taken off once for this claim.");
         } finally {
             setIsUndoingForClaim(false);
         }
@@ -1302,7 +1452,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             await runClaimCheck(attemptId, selectedNumbers, true);
         } catch (err) {
             logError('host-control', err);
-            setActionError("Could not reach the server to reject the claim. Check the connection and tap again.");
+            showUnreachable(setActionError, "Could not reach the server to reject the claim. Check the connection and tap again.");
         } finally {
             setIsCheckingWin(false);
         }
@@ -1376,7 +1526,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             // landed, and a second tap could record it twice. The attempt makes
             // that second tap safe, so the message says to take it.
             logError('host-control', err);
-            setActionError("Could not reach the server. Check the connection and tap Confirm winner again: if the win did save, tapping again will not record it twice.");
+            showUnreachable(setActionError, "Could not reach the server. Check the connection and tap Confirm winner again: if the win did save, tapping again will not record it twice.");
         } finally {
             setIsRecordingWinner(false);
         }
@@ -1406,7 +1556,10 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             }
         } catch (err) {
             logError('host-control', err);
-            setSkipError("Could not reach the server to skip the stage. Check the connection and tap again: if it did save, tapping again will not skip a second stage.");
+            // The reply was lost, not the request: if the server did end the claim, it
+            // closes here quietly (slice 5a).
+            endingAttemptIdRef.current = claimAttemptIdRef.current;
+            showUnreachable(setSkipError, "Could not reach the server to skip the stage. Check the connection and tap again: if it did save, tapping again will not skip a second stage.");
         } finally {
             setIsSkipping(false);
         }
@@ -1498,7 +1651,14 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             // ball off the board. The message says to reload and look, not to
             // tap again.
             logError('host-control', err);
-            setUndoError({ message: "Could not reach the server. Reload the page and check the board before undoing again: undoing twice takes two balls off." });
+            // As showUnreachable, for the undo dialog's own error. A signed-out
+            // host's undo never ran (the sign-in proxy turned it away), so the
+            // signed-out message may replace this one; otherwise it stands.
+            const fallback = "Could not reach the server. Reload the page and check the board before undoing again: undoing twice takes two balls off.";
+            setUndoError({ message: fallback });
+            void explainUnreachable(supabase.auth, fallback).then((message) => {
+                if (message !== fallback) setUndoError((current) => (current?.message === fallback ? { message } : current));
+            });
             return false;
         } finally {
             setIsVoiding(false);
@@ -1541,7 +1701,10 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             return true;
         } catch (err) {
             logError('host-control', err);
-            setEndGameError('Could not reach the server to end the game. Check the connection and try again.');
+            // The reply was lost, not the request: if the server did end the claim, it
+            // closes here quietly (slice 5a).
+            endingAttemptIdRef.current = claimAttemptIdRef.current;
+            showUnreachable(setEndGameError, 'Could not reach the server to end the game. Check the connection and try again.');
             return false;
         } finally {
             setIsEndingGame(false);
@@ -1567,7 +1730,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             }
         } catch (err) {
             logError('host-control', err);
-            setActionError('Could not reach the server to settle the pot. Check the connection and try again.');
+            showUnreachable(setActionError, 'Could not reach the server to settle the pot. Check the connection and try again.');
         } finally {
             setIsSettlingPot(false);
         }
@@ -1598,7 +1761,10 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             clearLocalClaim();
         } catch (err) {
             logError('host-control', err);
-            setActionError("Could not reach the server to resume the game. Check the connection and try again.");
+            // The reply was lost, not the request: if the server did end the claim, it
+            // closes here quietly (slice 5a).
+            endingAttemptIdRef.current = claimAttemptIdRef.current;
+            showUnreachable(setActionError, "Could not reach the server to resume the game. Check the connection and try again.");
         } finally {
             setIsResuming(false);
         }
@@ -1694,7 +1860,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             setVoidWinnerReason('');
         } catch (err) {
             logError('host-control', err);
-            setVoidWinnerError("Could not reach the server to void that winner. Check the connection and try again.");
+            showUnreachable(setVoidWinnerError, "Could not reach the server to void that winner. Check the connection and try again.");
         } finally {
             setIsVoidingWinner(false);
         }
@@ -1760,7 +1926,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                             looking, and two role="alert" regions holding the same
                             text would be announced twice. Suppressed too while the
                             last-number question is open: its panel shows it. */}
-                        {actionError && !showWinnerModal && missingLastBall === null && <HostAlert>{actionError}</HostAlert>}
+                        {actionError && !showWinnerModal && missingLastBall === null && <HostAlert>{errorText(actionError)}</HostAlert>}
 
                         {/* Shown under the error, never instead of it: an adopted
                             claim, a full grid. */}
@@ -1946,7 +2112,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                                     </span>
                                 }
                             >
-                                {actionError && <HostAlert>{actionError}</HostAlert>}
+                                {actionError && <HostAlert>{errorText(actionError)}</HostAlert>}
                                 <p className="text-[15px] font-semibold leading-[1.45]">
                                     This claim does not include the last number called ({missingLastBall.lastNumber}). Did they call before {missingLastBall.lastNumber} was announced?
                                 </p>
@@ -2124,7 +2290,17 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
     );
 
     return (
-        <div className="relative split:flex split:min-h-0 split:flex-1 split:flex-col">
+        <div
+            className="relative split:flex split:min-h-0 split:flex-1 split:flex-col"
+            // The notice that a claim was closed elsewhere (slice 5a) clears on
+            // the next button press, wherever that button is. Dialogs are
+            // portals, and React still routes their clicks through here.
+            onClickCapture={(event) => {
+                if (claimClosedNotice && event.target instanceof Element && event.target.closest('button')) {
+                    setClaimClosedNotice(null);
+                }
+            }}
+        >
             {/* Status strips, full width under the header. */}
             {isGameCompleted && <StatusStrip icon={Check} tone="quiet">Game completed</StatusStrip>}
             {/* Opened, the strip would cost the control pane about 32px, so the
@@ -2158,6 +2334,24 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                 </div>
             ) : (
             <div className="flex flex-col gap-4 split:min-h-0 split:gap-2 split:overflow-y-auto split-wide:pb-[34px] split-wide:pl-4 split-wide:pr-3 split-wide:pt-2.5 split-stack:grid split-stack:grid-cols-2 split-stack:content-start split-stack:gap-x-3 split-stack:px-4 split-stack:py-2">
+                {/* What went wrong, in plain lines (slice 5): a claim closed by
+                    another device or a takeover, winners that would not load,
+                    a screen that may sleep. Nothing at all is drawn when none
+                    applies, so the screen is exactly as it was. */}
+                {(claimClosedNotice || isWinnersLoadFailing || showWakeLockWarning) && (
+                    <div className="flex flex-col gap-1 split-stack:col-span-2">
+                        {claimClosedNotice && (
+                            <p role="status" className="text-sm font-semibold text-anchor-gold-bright">{claimClosedNotice}</p>
+                        )}
+                        {isWinnersLoadFailing && (
+                            <p role="status" className="text-sm font-semibold text-anchor-cream-text">Winners could not be loaded. Retrying.</p>
+                        )}
+                        {showWakeLockWarning && (
+                            <p role="status" className="text-sm text-anchor-sage">This phone may go to sleep. Tap the screen to keep it awake.</p>
+                        )}
+                    </div>
+                )}
+
                 {/* View only: another host has control of this game. */}
                 {!isController && (
                     <Card className="flex flex-col gap-3 border-line-strong p-4 split-stack:col-span-2">
@@ -2195,7 +2389,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                 {/* Alerts. Hidden while any modal that renders the same error inside
                     itself is open, because that is where the host can actually see it. */}
                 {actionError && !isActionErrorShownInModal && (
-                    <HostAlert className="p-4 split:p-3 split-stack:col-span-2">{actionError}</HostAlert>
+                    <HostAlert className="p-4 split:p-3 split-stack:col-span-2">{errorText(actionError)}</HostAlert>
                 )}
 
                 {/* Main card */}
@@ -2576,7 +2770,9 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                             }}
                         >
                             <Trophy aria-hidden="true" size={18} className="shrink-0" />
-                            Winners &amp; prizes ({sessionWinners.length})
+                            {/* No count while a read is failing: it may be wrong,
+                                and the line at the top says why (slice 5c). */}
+                            {isWinnersLoadFailing ? 'Winners & prizes' : `Winners & prizes (${sessionWinners.length})`}
                         </Button>
                     </div>
 
@@ -2741,15 +2937,19 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                 {/* Mark Given raises actionError, and this sheet covers the page
                     banner, so a failed toggle would otherwise be invisible. */}
                 {actionError && (
-                    <HostAlert className="mt-3">{actionError}</HostAlert>
+                    <HostAlert className="mt-3">{errorText(actionError)}</HostAlert>
                 )}
                 {!canVoidWinner && (
                     <p className="pt-3 text-sm leading-[1.45] text-anchor-sage">
                         Only an admin can void a winner. Ask an admin to void it, then undo.
                     </p>
                 )}
+                {/* A failed read is not "no winners" (slice 5c). */}
+                {isWinnersLoadFailing && (
+                    <p role="status" className="pt-3 text-[15px] font-semibold text-anchor-cream-text">Winners could not be loaded. Retrying.</p>
+                )}
                 {sessionWinners.length === 0 ? (
-                    <p className="py-6 text-[15px] text-anchor-sage">No winners recorded yet.</p>
+                    !isWinnersLoadFailing && <p className="py-6 text-[15px] text-anchor-sage">No winners recorded yet.</p>
                 ) : (
                     sessionWinners.map((winner) => {
                         const totalLine = describeWinnerTotal(winnerTotalPence(winner));
@@ -2825,7 +3025,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             >
                 <div className="flex flex-col gap-4">
                     {voidWinnerError && (
-                        <HostAlert>{voidWinnerError}</HostAlert>
+                        <HostAlert>{errorText(voidWinnerError)}</HostAlert>
                     )}
                     <p>
                         {voidWinnerTarget
@@ -2883,7 +3083,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                         </p>
                     )}
                     {skipError && (
-                        <HostAlert>{skipError}</HostAlert>
+                        <HostAlert>{errorText(skipError)}</HostAlert>
                     )}
                 </div>
             </Modal>
@@ -2931,7 +3131,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                         </p>
                     )}
                     {endGameError && (
-                        <HostAlert>{endGameError}</HostAlert>
+                        <HostAlert>{errorText(endGameError)}</HostAlert>
                     )}
                 </div>
             </Modal>
@@ -2963,7 +3163,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                 <div className="flex flex-col gap-4">
                     {undoError && (
                         <HostAlert>
-                            <p>{undoError.message}</p>
+                            <p>{errorText(undoError.message)}</p>
                             {undoError.code === 'winner_on_ball' && (
                                 <Button
                                     variant="outline"
@@ -3019,7 +3219,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                         the page and in the two modals behind. The host then tapped
                         again, which is how a duplicate win got recorded. */}
                     {actionError && (
-                        <HostAlert>{actionError}</HostAlert>
+                        <HostAlert>{errorText(actionError)}</HostAlert>
                     )}
                     {/* Says why Confirm winner is off. It clears by itself: the pot
                         load retries until it answers. */}
@@ -3130,7 +3330,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             >
                 <div className="flex flex-col items-center gap-[18px] text-center">
                     {actionError && (
-                        <HostAlert className="w-full">{actionError}</HostAlert>
+                        <HostAlert className="w-full">{errorText(actionError)}</HostAlert>
                     )}
                     <p className="-mt-1.5 text-anchor-sage">
                         {postWinStageName}{postWinRecordedPrize ? ` · ${postWinRecordedPrize}` : ''} · announced on the TV
@@ -3240,7 +3440,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             >
                 <div className="flex flex-col gap-4">
                     {actionError && (
-                        <HostAlert>{actionError}</HostAlert>
+                        <HostAlert>{errorText(actionError)}</HostAlert>
                     )}
                     <p>
                         Enter tonight&apos;s cash jackpot amount for <span className="font-bold">{cashJackpotGameName}</span> before this game starts.
@@ -3311,7 +3511,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                                     }
                                 } catch (err) {
                                     logError('host-control', err);
-                                    setActionError("Could not reach the server. Check the connection and tap Confirm snowball win again: if it did save, tapping again will not award the jackpot twice.");
+                                    showUnreachable(setActionError, "Could not reach the server. Check the connection and tap Confirm snowball win again: if it did save, tapping again will not award the jackpot twice.");
                                 } finally {
                                     setIsRecordingSnowballWinner(false);
                                 }
@@ -3324,7 +3524,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
             >
                 <div className="flex flex-col gap-4">
                     {actionError && (
-                        <HostAlert>{actionError}</HostAlert>
+                        <HostAlert>{errorText(actionError)}</HostAlert>
                     )}
                     <p className="rounded-card border border-line-gold bg-anchor-green-raised p-3">
                         This will record a snowball jackpot win, display the celebration, and <strong>reset the pot</strong>.

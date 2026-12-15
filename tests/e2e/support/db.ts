@@ -5,6 +5,8 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { loadStack } from './stack'
 
 export const ADMIN_EMAIL = 'admin@bingo.test'
+/** A second member of staff, a host, who takes control of a game in the takeover test. */
+export const HOST_EMAIL = 'host@bingo.test'
 
 let client: SupabaseClient | null = null
 export function svc(): SupabaseClient {
@@ -26,11 +28,63 @@ function done(res: { error: { message: string } | null }, what: string): void {
   if (res.error) throw new Error(`${what}: ${res.error.message}`)
 }
 
-/** The test admin's auth row, or undefined before global setup has made it. */
-export async function findAdmin(): Promise<{ id: string } | undefined> {
+/** A test account's auth row, or undefined before global setup has made it. */
+export async function findUser(email: string): Promise<{ id: string } | undefined> {
   const { data, error } = await svc().auth.admin.listUsers({ perPage: 200 })
   if (error) throw new Error(`list users: ${error.message}`)
-  return data.users.find((u) => u.email === ADMIN_EMAIL)
+  return data.users.find((u) => u.email === email)
+}
+
+/** The test admin's auth row, or undefined before global setup has made it. */
+export function findAdmin(): Promise<{ id: string } | undefined> {
+  return findUser(ADMIN_EMAIL)
+}
+
+/**
+ * Makes a test account, or resets the password of one that exists, and gives
+ * it `role`. Local stack only. Returns its id.
+ */
+export async function ensureUser(email: string, role: 'admin' | 'host', password: string): Promise<string> {
+  const db = svc()
+  const existing = await findUser(email)
+  let id = existing?.id
+  if (existing) {
+    const { error } = await db.auth.admin.updateUserById(existing.id, { password })
+    if (error) throw new Error(`update ${email}: ${error.message}`)
+  } else {
+    const { data, error } = await db.auth.admin.createUser({ email, password, email_confirm: true })
+    if (error || !data.user) throw new Error(`make ${email}: ${error?.message}`)
+    id = data.user.id
+  }
+  const { data: updated, error: roleError } = await db.from('profiles').update({ role }).eq('id', id!).select('id')
+  if (roleError || !updated?.length) throw new Error(`make ${email} a ${role}: ${roleError?.message ?? 'no profile row'}`)
+  return id!
+}
+
+/**
+ * Hands control of a game to the second host, as their Take control would:
+ * the same write to the same two columns. The claim fields are left alone (the
+ * guard on them refuses anything else), so the claim stays open on the server.
+ */
+export async function giveControlToSecondHost(gameId: string): Promise<void> {
+  const host = await findUser(HOST_EMAIL)
+  if (!host) throw new Error('The second host does not exist. Did global setup run?')
+  must(
+    await svc()
+      .from('game_states')
+      .update({ controlling_host_id: host.id, controller_last_seen_at: new Date().toISOString() })
+      .eq('game_id', gameId)
+      .select('game_id'),
+    'give control to the second host',
+  )
+}
+
+/** Ends a claim the way another device would: the server stops holding it (the guard clears its fields). */
+export async function resumeFromElsewhere(gameId: string): Promise<void> {
+  must(
+    await svc().from('game_states').update({ paused_for_validation: false }).eq('game_id', gameId).select('game_id'),
+    'resume the game from elsewhere',
+  )
 }
 
 const NONE = '00000000-0000-0000-0000-000000000000'

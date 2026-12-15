@@ -20,7 +20,10 @@ bash tests/e2e/stack/stack.sh stop
 - `E2E_REUSE_SERVER=1` reuses a server already on that port (quick re-runs: it can be a stale build).
 - `E2E_BASE_URL=http://localhost:<port>` runs against a server that is already running and starts none.
 - One worker, no retries, long timeouts: the tests share the same pretend games, and a busy Mac is waited for, not retried.
-- A first run signs in as `admin@bingo.test` with a password made fresh each run, so nothing is stored.
+- Each run makes `admin@bingo.test` (admin) and `host@bingo.test` (host, for the takeover test) with one password made fresh
+  each run, so nothing is stored, and signs in as the admin.
+- Every page is given a stand-in `navigator.wakeLock` that always says yes: headless Chromium refuses the real one, which
+  would put the "may go to sleep" line on every screen. `recovery.spec.ts` swaps in one that refuses, for its own tests.
 
 ## What is here
 
@@ -32,8 +35,10 @@ bash tests/e2e/stack/stack.sh stop
 | `jackpot.spec.ts` | Confirm winner stays off until the jackpot question can be asked (the snowball fault fixed in PR 42) |
 | `render.spec.ts` | `scripts/check-render.js` at 951x585, 867x587 and 669x867 |
 | `large.spec.ts`, `large.chromium.spec.ts` | Tablets (WebKit) and laptops (Chromium): nothing overlaps or runs off |
+| `recovery.spec.ts` | Slice 5, folded and opened: a claim finished on a second device closes on this one and says so (three ways), never on the device that finished it; a takeover mid-claim; signed out says so with a Sign in link that comes back to the game; a cut network keeps the connection message; winners that will not load say so, then recover; a phone that may sleep is told; the fold stays at 475.5 with every line on screen |
 
-`support/` holds the shared parts: the stack, the pretend night and the game set-up (`db.ts`), sign-in (`auth.ts`), and the measuring (`host.ts`).
+`support/` holds the shared parts: the stack, the pretend night and the game set-up (`db.ts`), sign-in (`auth.ts`), the measuring (`host.ts`),
+and the page fixtures (`fixtures.ts`, including `secondPage`, a second device signed in as the same person).
 
 ## The folded baselines
 
