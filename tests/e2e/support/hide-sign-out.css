@@ -1,0 +1,5 @@
+/* The sign out icon is on the live game before the split view and gone after it.
+   Hiding it, not removing it, keeps the header the same on both. */
+form button[aria-label="Sign out"] {
+  visibility: hidden !important;
+}
