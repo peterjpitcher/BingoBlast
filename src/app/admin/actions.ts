@@ -2,16 +2,15 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
-import { getTodayIsoDateInLondon } from '@/lib/dates'
 import type { Database, UserRole } from '@/types/database'
 import type { ActionResult } from '@/types/actions'
 import type { SupabaseClient, User } from '@supabase/supabase-js'
 import { readStaffProfile } from '@/lib/auth/staff-role'
+import { copySession } from './duplicate-session'
+import { readSessionForm } from './session-form'
 
 type SessionInsert = Database['public']['Tables']['sessions']['Insert']
 type SessionUpdate = Database['public']['Tables']['sessions']['Update']
-type GameRow = Database['public']['Tables']['games']['Row']
-type GameInsert = Database['public']['Tables']['games']['Insert']
 
 type AdminAuthResult =
   | { authorized: false; error: string }
@@ -39,17 +38,13 @@ export async function createSession(_prevState: unknown, formData: FormData): Pr
   const authResult = await authorizeAdmin(supabase)
   if (!authResult.authorized) return { success: false, error: authResult.error }
 
-  const name = ((formData.get('name') as string) || '').trim()
-  const notesRaw = (formData.get('notes') as string) || ''
-  const notes = notesRaw.trim() || null
-  const is_test_session = formData.get('is_test_session') === 'on'
+  const form = readSessionForm(formData, 'create')
+  if (!form.ok) return { success: false, error: form.error }
 
-  if (!name) return { success: false, error: 'Session name is required' }
-
+  // start_date is always written, from the form (today in London unless the
+  // admin chose another day), never left to the column's UTC default.
   const newSession: SessionInsert = {
-    name,
-    notes,
-    is_test_session,
+    ...form.values,
     created_by: authResult.user!.id,
     status: 'draft',
   }
@@ -71,18 +66,10 @@ export async function updateSession(sessionId: string, _prevState: unknown, form
   const authResult = await authorizeAdmin(supabase)
   if (!authResult.authorized) return { success: false, error: authResult.error }
 
-  const name = ((formData.get('name') as string) || '').trim()
-  const notesRaw = (formData.get('notes') as string) || ''
-  const notes = notesRaw.trim() || null
-  const is_test_session = formData.get('is_test_session') === 'on'
+  const form = readSessionForm(formData, 'edit')
+  if (!form.ok) return { success: false, error: form.error }
 
-  if (!name) return { success: false, error: 'Session name is required' }
-
-  const updates: SessionUpdate = {
-    name,
-    notes,
-    is_test_session,
-  }
+  const updates: SessionUpdate = form.values
 
   const { data: updatedSession, error } = await supabase
     .from('sessions')
@@ -126,67 +113,10 @@ export async function duplicateSession(sessionId: string): Promise<ActionResult>
   const authResult = await authorizeAdmin(supabase)
   if (!authResult.authorized) return { success: false, error: authResult.error }
 
-  // 1. Fetch original session
-  const { data: originalSession, error: sessionError } = await supabase
-    .from('sessions')
-    .select('*')
-    .eq('id', sessionId)
-    .single<Database['public']['Tables']['sessions']['Row']>()
+  const result = await copySession(supabase, sessionId, authResult.user.id)
 
-  if (sessionError || !originalSession) {
-    return { success: false, error: "Session not found" }
-  }
-
-  // 2. Create new session
-  const { data: newSessionData, error: createError } = await supabase
-    .from('sessions')
-    .insert({
-      name: `${originalSession.name} (Copy)`,
-      // London's today, not UTC's: a copy made after midnight BST used to be
-      // dated the previous day.
-      start_date: getTodayIsoDateInLondon(),
-      notes: originalSession.notes,
-      status: 'draft',
-      is_test_session: originalSession.is_test_session,
-      created_by: authResult.user!.id,
-    } satisfies SessionInsert)
-    .select()
-    .single()
-
-  const newSession = newSessionData as Database['public']['Tables']['sessions']['Row'] | null
-
-  if (createError || !newSession) {
-    return { success: false, error: createError?.message ?? 'Session not created' }
-  }
-
-  // 3. Fetch games from original session
-  const { data: games } = await supabase
-    .from('games')
-    .select('*')
-    .eq('session_id', sessionId)
-
-  if (games && games.length > 0) {
-    const newGames: GameInsert[] = games.map((g: GameRow) => ({
-      session_id: newSession.id,
-      game_index: g.game_index,
-      name: g.name,
-      type: g.type,
-      stage_sequence: g.stage_sequence,
-      background_colour: g.background_colour,
-      prizes: g.prizes,
-      notes: g.notes,
-      snowball_pot_id: g.snowball_pot_id,
-    }))
-
-    const { error: gamesInsertError } = await supabase
-      .from('games')
-      .insert(newGames)
-
-    if (gamesInsertError) {
-      return { success: false, error: "Session created but games failed to copy: " + gamesInsertError.message }
-    }
-  }
-
+  // Refreshed on a failure too: if the clean-up of a half-made copy failed,
+  // the list must show what is left.
   revalidatePath('/admin')
-  return { success: true, redirectTo: '/admin' }
+  return result
 }

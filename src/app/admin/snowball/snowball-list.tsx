@@ -7,11 +7,15 @@ import { archiveSnowballPot, createSnowballPot, resetSnowballPot, updateSnowball
 import { formatPounds } from '@/lib/snowball';
 import { formatPoundsAmount } from '@/lib/money';
 import { Card, Button, Kicker, Modal, Input, fieldLabelClass } from '@anchor-nights/kit/ui';
+import { LoadFailed } from '../load-failed';
+import { potFormDefaults } from './pot-form-defaults';
 
 type SnowballPot = Database['public']['Tables']['snowball_pots']['Row'];
 
 interface SnowballListProps {
   pots: SnowballPot[];
+  /** The pots could not be read: say so instead of "No snowball pots defined". */
+  loadFailed?: boolean;
 }
 
 // The pot card's four figures sit side by side on a laptop, divided by gold
@@ -25,7 +29,7 @@ const ERROR_PANEL = "rounded-card border border-anchor-danger bg-anchor-danger/[
 const FIELD_GROUP = "flex flex-col gap-4 rounded-card border border-line bg-anchor-green-raised p-4";
 const FIELD = "flex flex-col gap-1.5";
 
-export default function SnowballList({ pots }: SnowballListProps) {
+export default function SnowballList({ pots, loadFailed = false }: SnowballListProps) {
   const router = useRouter();
   const [showModal, setShowModal] = useState(false);
   const [editingPot, setEditingPot] = useState<SnowballPot | null>(null);
@@ -135,6 +139,9 @@ export default function SnowballList({ pots }: SnowballListProps) {
     }
   }
 
+  // The form's starting figures: the pot's own, or a new pot's. A saved 0 stays 0.
+  const figures = potFormDefaults(editingPot);
+
   return (
     <>
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
@@ -156,7 +163,11 @@ export default function SnowballList({ pots }: SnowballListProps) {
         </div>
       )}
 
-      {pots.length === 0 ? (
+      {loadFailed ? (
+        <Card accent>
+          <LoadFailed />
+        </Card>
+      ) : pots.length === 0 ? (
         <Card accent>
           <p className="px-5 py-8 text-[15px] text-anchor-sage">No snowball pots defined.</p>
         </Card>
@@ -206,7 +217,12 @@ export default function SnowballList({ pots }: SnowballListProps) {
         title={editingPot ? 'Edit snowball pot' : 'New snowball pot'}
         className="max-w-3xl"
       >
-        <form id="snowballForm" onSubmit={handleSubmit} className="flex flex-col gap-5">
+        <form
+          key={editingPot?.id ?? 'new'}
+          id="snowballForm"
+          onSubmit={handleSubmit}
+          className="flex flex-col gap-5"
+        >
           {actionError && (
              <div className={ERROR_PANEL}>{actionError}</div>
           )}
@@ -232,7 +248,7 @@ export default function SnowballList({ pots }: SnowballListProps) {
                         type="number"
                         step="0.01"
                         name="current_jackpot_amount"
-                        defaultValue={editingPot?.current_jackpot_amount || 200}
+                        defaultValue={figures.current_jackpot_amount}
                         required
                     />
                   </div>
@@ -253,7 +269,7 @@ export default function SnowballList({ pots }: SnowballListProps) {
                     <Input
                         type="number"
                         name="current_max_calls"
-                        defaultValue={editingPot?.current_max_calls || 48}
+                        defaultValue={figures.current_max_calls}
                         required
                     />
                   </div>
@@ -267,7 +283,7 @@ export default function SnowballList({ pots }: SnowballListProps) {
                         type="number"
                         step="0.01"
                         name="base_jackpot_amount"
-                        defaultValue={editingPot?.base_jackpot_amount || 200}
+                        defaultValue={figures.base_jackpot_amount}
                         required
                     />
                   </div>
@@ -276,7 +292,7 @@ export default function SnowballList({ pots }: SnowballListProps) {
                     <Input
                         type="number"
                         name="base_max_calls"
-                        defaultValue={editingPot?.base_max_calls || 48}
+                        defaultValue={figures.base_max_calls}
                         required
                     />
                   </div>
@@ -292,7 +308,7 @@ export default function SnowballList({ pots }: SnowballListProps) {
                         type="number"
                         step="0.01"
                         name="jackpot_increment"
-                        defaultValue={editingPot?.jackpot_increment || 20}
+                        defaultValue={figures.jackpot_increment}
                         required
                     />
                     <p className={POT_HINT}>Added if not won.</p>
@@ -302,7 +318,7 @@ export default function SnowballList({ pots }: SnowballListProps) {
                     <Input
                         type="number"
                         name="calls_increment"
-                        defaultValue={editingPot?.calls_increment || 2}
+                        defaultValue={figures.calls_increment}
                         required
                     />
                     <p className={POT_HINT}>Added if not won.</p>

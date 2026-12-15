@@ -4,10 +4,11 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Database } from '@/types/database';
 import { createSession, deleteSession, duplicateSession, updateSession } from './actions';
-import { formatDateInLondon } from '@/lib/dates';
-import { Card, Badge, Button, buttonClass, Kicker, Modal, Input, fieldClass, fieldLabelClass } from '@anchor-nights/kit/ui';
+import { formatDateInLondon, getTodayIsoDateInLondon } from '@/lib/dates';
+import { Card, Badge, Button, buttonClass, Kicker, Modal, Input, fieldClass, fieldHintClass, fieldLabelClass } from '@anchor-nights/kit/ui';
 import Link from 'next/link';
 import { cn } from '@/lib/utils';
+import { LoadFailed } from './load-failed';
 
 type Session = Database['public']['Tables']['sessions']['Row'];
 
@@ -28,14 +29,19 @@ const STATUS_LABELS: Record<string, string> = {
 
 interface AdminDashboardProps {
   sessions: Session[];
+  /** The sessions could not be read: say so instead of "No sessions found". */
+  loadFailed?: boolean;
 }
 
-export default function AdminDashboard({ sessions }: AdminDashboardProps) {
+export default function AdminDashboard({ sessions, loadFailed = false }: AdminDashboardProps) {
   const router = useRouter();
   const [showSessionModal, setShowSessionModal] = useState(false);
   const [editingSession, setEditingSession] = useState<Session | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  // The session being duplicated, so its button is off while the copy runs and
+  // a second tap cannot make a second copy.
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
 
   // Typed-confirm delete-session modal state
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
@@ -109,14 +115,23 @@ export default function AdminDashboard({ sessions }: AdminDashboardProps) {
   }
 
   async function handleDuplicate(id: string) {
-      if (confirm('Duplicate this session?')) {
-          const result = await duplicateSession(id);
-          if (!result?.success) {
-              setActionError(result?.error || "Failed to duplicate session.");
-          } else {
-              router.refresh();
-          }
+    if (duplicatingId !== null) return;
+    if (!confirm('Duplicate this session?')) return;
+    setDuplicatingId(id);
+    setActionError(null);
+    try {
+      const result = await duplicateSession(id);
+      if (!result?.success) {
+        setActionError(result?.error || "Failed to duplicate session.");
       }
+    } catch {
+      setActionError('Could not reach the server. Check the connection and try again.');
+    } finally {
+      setDuplicatingId(null);
+      // Refreshed after a failure too: if a half-made copy could not be
+      // removed, the list has to show it.
+      router.refresh();
+    }
   }
 
   // Running is the one live state, so it alone takes the green badge and dot.
@@ -151,7 +166,9 @@ export default function AdminDashboard({ sessions }: AdminDashboardProps) {
       )}
 
       <Card accent className="overflow-hidden">
-        {sessions.length === 0 ? (
+        {loadFailed ? (
+          <LoadFailed />
+        ) : sessions.length === 0 ? (
           <p className="px-5 py-8 text-[15px] text-anchor-sage">No sessions found. Create one to get started.</p>
         ) : (
           <div className="overflow-x-auto">
@@ -190,8 +207,14 @@ export default function AdminDashboard({ sessions }: AdminDashboardProps) {
                         <Button variant="ghost" size="sm" className="px-3.5" onClick={() => handleShowEdit(session)}>
                           Edit
                         </Button>
-                        <Button variant="ghost" size="sm" className="px-3.5" onClick={() => handleDuplicate(session.id)}>
-                          Duplicate
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="px-3.5"
+                          onClick={() => handleDuplicate(session.id)}
+                          disabled={duplicatingId !== null}
+                        >
+                          {duplicatingId === session.id ? 'Duplicating…' : 'Duplicate'}
                         </Button>
                         <Button variant="ghost" tone="quiet" size="sm" className="px-3.5" onClick={() => handleShowDelete(session)}>
                           Delete
@@ -244,6 +267,22 @@ export default function AdminDashboard({ sessions }: AdminDashboardProps) {
               required
               autoFocus
             />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="sessionDate" className={fieldLabelClass}>Session date</label>
+            {/* New sessions start on today in London. A ready session only
+                shows on the TVs and phones from its date, so a night set up
+                early can be dated for its own day. A session saved with no
+                date has to be given one before it can be saved again. */}
+            <Input
+              id="sessionDate"
+              type="date"
+              name="start_date"
+              defaultValue={editingSession ? (editingSession.start_date ?? '') : getTodayIsoDateInLondon()}
+              required
+            />
+            <p className={fieldHintClass}>A ready session shows on the TVs and phones from this day.</p>
           </div>
 
           <div className="flex flex-col gap-1.5">
