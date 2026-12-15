@@ -9,6 +9,12 @@ import { securityHeaders } from "@anchor-nights/kit/auth/headers";
 validateBuildEnv();
 
 const nextConfig: NextConfig = {
+  // Next 16.5's `next dev` writes an agent-rules block and an upgrade-reminders
+  // block into AGENTS.md (a symlink to CLAUDE.md), and `next build` nudges
+  // upgrades. This repo's agent rules live in CLAUDE.md alone, so both are off;
+  // false also removes a block already written.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   // The shared kit ships TypeScript source, so Next compiles it with the app.
   transpilePackages: ["@anchor-nights/kit"],
   env: {
