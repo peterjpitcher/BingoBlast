@@ -24,6 +24,38 @@ gone wrong, or that the code says can go wrong.
 - [ ] The host device is signed in, and its screen timeout is off or the wake
       lock is active (the app asks for it; a tap grants it).
 
+## Running the night from an opened phone
+
+Open the phone, sideways or upright, and the host screen splits at the fold:
+the controls on one side and the full 1 to 90 board on the other. Folded, it is
+the single screen you already know.
+
+- **Fold and unfold whenever you like, even mid-claim.** Nothing reloads and
+  nothing is lost: the numbers you have tapped stay put.
+- **Two devices at once work.** For example a phone and a laptop, both signed in
+  as the same person. If a claim is finished on one, it closes on the other with
+  a note saying so.
+- **The Home Screen icon has its own sign-in, separate from Safari's.** Sign in
+  there once before the night, or the icon will ask you on the night.
+- **Safari gives bigger board squares than the icon** (41 wide against 33),
+  because from the icon the phone's side strip takes width from the board.
+  Both are fine to use.
+- Checking a claim uses the board pane when open; folded, it is the usual sheet.
+- On a break with the phone open, the break strip is hidden and the Next number
+  button reads "On break · calling paused".
+- There is no sign out icon on the live game screen, open or folded, so a
+  stray tap cannot sign you out mid-game. Sign out is on the host console.
+
+### What the screen tells you
+
+| The screen says | What to do |
+|---|---|
+| "You have been signed out. The game is safe. Sign in to carry on." | Tap **Sign in**. It brings you back to the same game |
+| "Winners could not be loaded. Retrying." | Wait. It retries by itself |
+| "This phone may go to sleep. Tap the screen to keep it awake." | Tap the screen |
+| "This claim was finished on another device." | Nothing. Your other device finished it (a winner recorded, or calling carried on). Winners & prizes shows any winner |
+| "Another host has taken over this game." | Someone else has control. Take control back from the game screen if it should be you |
+
 ## The app needs the internet
 
 There is no offline mode, and this is a deliberate decision taken on 25 August

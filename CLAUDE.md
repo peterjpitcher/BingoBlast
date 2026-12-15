@@ -14,9 +14,12 @@ Workspace standards live in `/Users/peterpitcher/Cursor/CLAUDE.md`: read that fi
 npm run dev / build / start / lint / typecheck / test
 npm run test:db          # supabase/tests/run.sh: migration replay + Postgres assertions
 npm run verify           # lint, typecheck, test, build
+npm run test:e2e         # browser tests for the host's live game: local only, needs Docker (see below)
 ```
 
 `test:db` needs Docker and `psql` (throwaway `postgres:17`, never a real project). Docker works on the dev machine, so run it locally before pushing any migration; CI runs it too (`.github/workflows/ci.yml`). Without Docker, `run.sh` falls back to a temporary local Postgres 17 cluster. ESLint ignores `.claude/**` (worktrees).
+
+`test:e2e` is not in CI and not in `verify`. Run it before any change to the host's live game: `bash tests/e2e/stack/stack.sh start`, `npm run test:e2e`, `bash tests/e2e/stack/stack.sh stop`. Notes in `tests/e2e/README.md`.
 
 ## What this app is
 

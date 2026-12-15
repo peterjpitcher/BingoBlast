@@ -26,3 +26,27 @@ The app is dark everywhere: deep green surfaces, cream text, gold accents. Compo
 - **Never put the object from `useConnectionHealth()` in a dependency array.** It is new on every render and re-renders once a second, so dependent effects were torn down every second: the 3 s poll never fired, the Realtime channel never subscribed, and live updates on the host screen died silently. Destructure `markPollSuccess`, `markPollFailure` and `markRealtimeStatus`; read `shouldShowBanner` and `shouldAutoRefresh` inline in JSX.
 - **The book colour is a band, never a background.** The TV shows it as a strip under the top bar plus a labelled chip, the phone as a strip under its header and a dot, with the colour's name beside it. Text never sits on the book colour, which can be white or pale yellow, so never flood a screen with it; `checkRender()` in `scripts/check-render.js` reports `lowContrast` if anything unreadable slips through.
 - **Destructive host steps are hold-to-confirm.** End the night, Undo last call and End game run only from the kit's `HoldButton` `onDone` (spec S4.2, row C-6), and their handlers return `false` on any refusal so the button never shows done. `tests/tv.test.ts` checks the wiring.
+
+## The host's split view (iPhone Duo, tablets, laptops)
+
+On an opened phone, a tablet or a laptop the host's live game splits into two panes: the controls, and the full 1 to 90 board (`src/components/host/number-board.tsx`, with `src/hooks/use-split-view.ts`). Folded, the screen is the old single column. Four variants in `src/app/globals.css` choose the layout:
+
+- `split`: either kind of split (side by side or stacked).
+- `split-wide`: at least 800px wide and 480px high. Side by side. The Duo sideways, tablets and laptops.
+- `split-stack`: 640 to 799px wide and at least 760px high. One above the other. The Duo upright.
+- `fold-wide`: 860 to 960px wide. The Duo sideways only.
+
+`split` is written **first** in the file on purpose, so the other three win over it when both apply. It uses the block form of `@custom-variant` (with `@slot`) because the one-line form breaks at the comma in its media query. Do not reorder them or collapse it to one line.
+
+The six measured rules for the Duo:
+
+1. **Measure from the edge that does not move.** Sideways, the fold is 475.5px from the page's left edge. Upright, it is 475.5px from the bottom edge. Half the page width is wrong from the Home Screen icon, because the phone's 84px strip takes width off the right (the page is 867 wide there, 951 in Safari). Never use `50%`.
+2. **Keep 34px clear at the bottom as a fixed number.** `env(safe-area-inset-bottom)` reads 34 in Safari but 0 from the icon.
+3. **Do not add `viewport-fit=cover`.** The page then runs under the strip.
+4. **Do not use viewport segments, device posture or any fold API.** Safari ships them off.
+5. **Folding, opening and turning never reload the page.** All claim state stays in `GameControl`, never in a component that can unmount.
+6. **Keep things people read or tap off the fold, keep the sides even, and do not rearrange the controls when the phone folds.** Only the board is added.
+
+Folded, the live game looks as it did before the split view, with two exceptions: no sign out icon on the live game in any layout (`HostHeader` gets `showSignOut` false there; sign out stays on the host console), and a short "Starting the check…" state on a claim until taps count, in every layout. On a break opened, the break strip is hidden and the disabled Next number button reads "On break · calling paused".
+
+**Any change to the host's live game must pass the browser tests** (`npm run test:e2e`, see `.claude/rules/testing.md`). They hold the fold position, the 44px buttons and the folded pictures.

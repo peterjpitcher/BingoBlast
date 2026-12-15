@@ -12,7 +12,7 @@ project: anchor-bingo
 ## Project Profile
 
 - **Package name:** `anchor-bingo`
-- **Framework:** Next.js 16.3.7 (App Router) on React 19.2.3
+- **Framework:** Next.js 16.5.1 (App Router) on React 19.2.3
 - **Language:** TypeScript 5 (strict)
 - **Styling:** Tailwind CSS v4 (`@tailwindcss/postcss`) with `tailwind-merge` and `clsx`
 - **Database:** Supabase (PostgreSQL + Auth + RLS)
@@ -22,12 +22,12 @@ project: anchor-bingo
 
 | Metric | Count |
 |--------|------:|
-| Total `.ts` / `.tsx` files in `src/` | ~50 (incl. shared `lib/` helpers added in the live-event reliability work) |
-| App Router pages (`page.tsx`) | 14 |
-| API routes (`route.ts`) | 4 |
-| Layouts (`layout.tsx`) | 1 |
-| Server action files (`'use server'`) | 5 |
-| Components (in `src/components/`) | 9 |
+| Total `.ts` / `.tsx` files in `src/` | about 170 (incl. tests and shared `lib/` helpers) |
+| App Router pages (`page.tsx`) | 22 |
+| API routes (`route.ts`) | 7 |
+| Layouts (`layout.tsx`) | 2 (root and admin) |
+| Server action files (`'use server'`) | 7 |
+| Components (in `src/components/`, incl. `display/`, `host/`, `ui/`) | 19 |
 
 ## Top-Level `src/` Layout
 
@@ -35,21 +35,22 @@ project: anchor-bingo
 src/
 ├── app/             # App Router (pages, route handlers, server actions)
 │   ├── admin/       # Staff-only: sessions, snowball pots, history, backup
-│   ├── api/         # setup (SETUP_SECRET-gated), time, build, screen/events
+│   ├── api/         # setup (SETUP_SECRET-gated), errors, cron, tv/pairing, time, build, screen/events
 │   ├── display/     # Public big-screen pub display view
 │   ├── host/        # Host control: start games, call numbers, check claims, settle pots
 │   ├── login/       # Staff login (invite-only)
 │   ├── play/        # Public follow-along link behind the TV QR code
 │   ├── player/      # Public mobile follower view (read-only mirror)
 │   └── page.tsx     # Public landing
-├── components/      # Shared UI (Header, LayoutContent, ConnectionBanner, ui/)
-├── hooks/           # use-connection-health, wake-lock (nosleep.js)
-├── lib/             # game-state-version, connection-health, prize-validation,
-│                    # win-stages, log-error, jackpot, snowball, utils
-├── types/           # Shared TS types (incl. generated Database type)
-└── utils/
-    └── supabase/    # client.ts, server.ts, middleware.ts (session refresh
-                     # registered via src/proxy.ts on auth-only routes)
+├── components/      # Shared UI (header, layout-content, display/, host/, ui/)
+├── hooks/           # use-build-check, use-error-recovery, use-realtime-channel, use-split-view
+│                    # (wake lock and connection health come from the kit)
+├── lib/             # game-state-version, prize-validation, win-stages,
+│                    # log-error, jackpot, snowball, reveal-queue, utils, ...
+│   ├── auth/        # server.ts, routes.ts, staff-role.ts
+│   └── supabase/    # Supabase clients (incl. the service-role admin client)
+├── proxy.ts         # Next 16 proxy (session refresh and role routing)
+└── types/           # Shared TS types (incl. generated Database type)
 ```
 
 ## Integrations
@@ -58,7 +59,6 @@ src/
 |---------|---------|
 | `@supabase/ssr` + `@supabase/supabase-js` | Auth (cookie-based SSR), DB queries, Realtime, service-role admin client |
 | `qrcode.react` (`QRCodeSVG`) | Display QR pointing at the public follow-along link (`/play`, which redirects to `/player/[sessionId]`), NOT a join-a-card flow |
-| `nosleep.js` | Prevent screen dimming during live games (host & display) |
 | `zod` | Input validation (server actions / forms) |
 | `tailwind-merge`, `clsx` | Class composition utilities |
 
@@ -66,16 +66,16 @@ No `react-player`, no Stripe, no Twilio, no OpenAI/Anthropic, no Resend, no Upst
 
 ## Auth Model Summary
 
-- **Next.js middleware IS wired** via `src/proxy.ts`, which exports `proxy()` (forwarding to `updateSession()` in `src/utils/supabase/middleware.ts`) and a tightly scoped `config.matcher = ['/admin/:path*', '/host/:path*', '/login']`. Public routes (`/display/*`, `/player/*`, `/`) bypass the middleware entirely so the TV and follower screens stay fast.
+- **Next.js middleware IS wired** via `src/proxy.ts`, which exports `proxy()` (built with the kit's `createAuthProxy`, which refreshes the session and routes by staff role) and a tightly scoped `config.matcher` (`/admin/:path*`, `/host/:path*`, `/account`, `/login`, `/pending`, `/forgot-password`, `/auth/:path*`, `/invite`). Public routes (`/display/*`, `/player/*`, `/play`, `/`) bypass the middleware entirely so the TV and follower screens stay fast.
 - Defence in depth: every protected page also calls `supabase.auth.getUser()` server-side and `redirect('/login')` if unauthenticated.
 - `host/*` and `admin/*` are protected. `player/*`, `display/*`, `/play`, `login`, `/` and the read-only `/api/time`, `/api/build` and `/api/screen/events` are public.
-- Server actions in `host/actions.ts` use the cookie client only and go through security-definer RPCs that check the role (`assert_is_host`) and the controller under their own row locks; direct `game_states` writes use a `requireController` check. No host action uses the service-role key any more: the cash jackpot prize `startGame` used to write with it is written inside `start_game`. `SUPABASE_SERVICE_ROLE_KEY` is used by `/api/setup` only.
+- Server actions in `host/actions.ts` use the cookie client only and go through security-definer RPCs that check the role (`assert_is_host`) and the controller under their own row locks; direct `game_states` writes use a `requireController` check. No host action uses the service-role key any more: the cash jackpot prize `startGame` used to write with it is written inside `start_game`. `SUPABASE_SERVICE_ROLE_KEY` is used only through `createAdminClient()` (`src/lib/supabase/admin.ts`): by `/api/setup`, `/api/errors`, `src/lib/tv-pairing.ts` and `src/lib/auth/server.ts`.
 - `/api/setup` is gated by `SETUP_SECRET` (compare-on-server bootstrap endpoint).
-- Public sign-up is disabled at the UI level. The `signup()` server action returns an "invite-only" error for safety in case any caller invokes it.
+- There is no sign-up route or action. Staff are invite-only (see `CLAUDE.md`, Safety rules).
 
 ## Live-State Versioning
 
-`game_states` and `game_states_public` both carry a `state_version bigint` column, bumped by the `bump_game_state_version` BEFORE UPDATE trigger on every write. The `sync_game_states_public()` trigger keeps the public mirror aligned. Clients use `isFreshGameState()` (in `src/lib/game-state-version.ts`) to drop out-of-order Realtime / polling payloads — never compare on `updated_at`.
+`game_states` and `game_states_public` both carry a `state_version bigint` column, bumped by the `bump_game_state_version` BEFORE UPDATE trigger on every write. The `sync_game_states_public()` trigger keeps the public mirror aligned. Clients use `isFreshGameState()` (in `src/lib/game-state-version.ts`) to drop out-of-order Realtime / polling payloads. Never compare on `updated_at`.
 
 ## Public Reveal Model
 
@@ -85,10 +85,10 @@ The host and the public screens are deliberately out of step. The host sees a ba
 
 Recent migration `20260430120300_atomic_admin_mutations.sql` introduces four security-definer RPCs to close TOCTOU windows in admin destructive flows:
 
-- `delete_session_safe(p_session_id)` — used by `deleteSession`
-- `delete_game_safe(p_game_id)` — used by `deleteGame`
-- `update_game_safe(p_game_id, ...)` — used by `updateGame`
-- `reset_session_safe(p_session_id)` — used by `resetSession`
+- `delete_session_safe(p_session_id)`: used by `deleteSession`
+- `delete_game_safe(p_game_id)`: used by `deleteGame`
+- `update_game_safe(p_game_id, ...)`: used by `updateGame`
+- `reset_session_safe(p_session_id)`: used by `resetSession`
 
 Each performs precheck-and-mutate atomically under a row lock so a host cannot start a game (or insert a winner) between the application-layer check and the destructive write.
 
