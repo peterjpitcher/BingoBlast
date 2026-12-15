@@ -2127,7 +2127,13 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
         <div className="relative split:flex split:min-h-0 split:flex-1 split:flex-col">
             {/* Status strips, full width under the header. */}
             {isGameCompleted && <StatusStrip icon={Check} tone="quiet">Game completed</StatusStrip>}
-            {currentGameState.on_break && <StatusStrip icon={Coffee}>On break · calling paused</StatusStrip>}
+            {/* Opened, the strip would cost the control pane about 32px, so the
+                disabled Next number button says it instead. */}
+            {currentGameState.on_break && (
+                <div className="split:hidden">
+                    <StatusStrip icon={Coffee}>On break · calling paused</StatusStrip>
+                </div>
+            )}
             {/* Opened, the claim panel and the paused card say this themselves. */}
             {currentGameState.paused_for_validation && (
                 <div className="split:hidden">
@@ -2490,11 +2496,23 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                             onClick={handleCallNextNumber}
                             disabled={isNextNumberDisabled}
                         >
-                            {isCallingNumber
-                                ? 'Calling…'
-                                : currentGameState.numbers_called_count >= 90
-                                    ? 'All numbers called'
-                                    : currentGameState.numbers_called_count === 0 ? 'Call the first number' : 'Next number'}
+                            {(() => {
+                                const nextNumberLabel = isCallingNumber
+                                    ? 'Calling…'
+                                    : currentGameState.numbers_called_count >= 90
+                                        ? 'All numbers called'
+                                        : currentGameState.numbers_called_count === 0 ? 'Call the first number' : 'Next number';
+                                // Opened, the break strip is put away (see the top of the
+                                // return), so the disabled button says it. Folded keeps
+                                // today's label: a display:none span is left out of both
+                                // the text and the accessible name.
+                                return currentGameState.on_break && !isCallingNumber ? (
+                                    <>
+                                        <span className="split:hidden">{nextNumberLabel}</span>
+                                        <span className="hidden split:inline">On break · calling paused</span>
+                                    </>
+                                ) : nextNumberLabel;
+                            })()}
                         </Button>
 
                         <div className="grid grid-cols-2 gap-3 split:gap-2">
