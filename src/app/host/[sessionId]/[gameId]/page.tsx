@@ -153,8 +153,8 @@ export default async function GameControlPage({ params }: PageProps) {
   ].filter(Boolean).join(' · ');
 
   return (
-    <div className="min-h-screen-safe bg-anchor-green-deep text-anchor-cream-text">
-      <HostHeader title={session.name} backHref="/host">
+    <div className="min-h-screen-safe bg-anchor-green-deep text-anchor-cream-text split:flex split:h-dvh split:min-h-0 split:flex-col split:overflow-hidden">
+      <HostHeader title={session.name} backHref="/host" showSignOut={false}>
         <HostHeaderGameStatus bookColour={game.background_colour ?? 'transparent'}>
           {gameStatusLine}
         </HostHeaderGameStatus>

@@ -12,6 +12,8 @@ interface HostHeaderProps {
   /** Shows the back button when set. */
   backHref?: string;
   backLabel?: string;
+  /** False on the live game, where one stray tap would sign the host out mid-call. */
+  showSignOut?: boolean;
 }
 
 const ICON_BUTTON =
@@ -22,7 +24,7 @@ const ICON_BUTTON =
  * optional back button, the wordmark, a two-line title block and sign out.
  * The top padding clears the phone's status bar.
  */
-export function HostHeader({ title, children, backHref, backLabel = "Back to host console" }: HostHeaderProps): React.ReactElement {
+export function HostHeader({ title, children, backHref, backLabel = "Back to host console", showSignOut = true }: HostHeaderProps): React.ReactElement {
   return (
     <header className="sticky top-0 z-20 flex items-center gap-2.5 border-b border-line-gold bg-anchor-green-deep/[0.92] px-3 pb-2.5 pt-[calc(env(safe-area-inset-top)+10px)] backdrop-blur-md">
       {backHref ? (
@@ -35,11 +37,13 @@ export function HostHeader({ title, children, backHref, backLabel = "Back to hos
         <h1 className="truncate font-sans text-[15px] font-semibold leading-tight tracking-normal text-anchor-cream-text">{title}</h1>
         {children}
       </div>
-      <form action={signOutFromForm}>
-        <button type="submit" aria-label="Sign out" className={`${ICON_BUTTON} text-anchor-sage`}>
-          <LogOut aria-hidden="true" size={20} strokeWidth={2} />
-        </button>
-      </form>
+      {showSignOut ? (
+        <form action={signOutFromForm}>
+          <button type="submit" aria-label="Sign out" className={`${ICON_BUTTON} text-anchor-sage`}>
+            <LogOut aria-hidden="true" size={20} strokeWidth={2} />
+          </button>
+        </form>
+      ) : null}
     </header>
   );
 }
