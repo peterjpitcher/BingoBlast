@@ -4,7 +4,7 @@ Workspace standards live in `/Users/peterpitcher/Cursor/CLAUDE.md`: read that fi
 
 ## Stack
 
-- **Next.js 16.3**, React 19.2. Middleware is the Next 16 `proxy()` export in `src/proxy.ts`, not `middleware.ts`.
+- **Next.js 16.5**, React 19.2. Middleware is the Next 16 `proxy()` export in `src/proxy.ts`, not `middleware.ts`.
 - Supabase via `@supabase/ssr`; `zod`, `qrcode.react`. Vercel. Linked Supabase project ref `bcmorqsgeumtmhvctvgu`.
 - Server actions return `ActionResult<T>` (`src/types/actions.ts`): `conflict: true` means the state moved under the caller, so refresh rather than fail. Branch on `code`, never on `error` text.
 
