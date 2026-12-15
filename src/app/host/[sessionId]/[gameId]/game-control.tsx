@@ -18,6 +18,7 @@ import { BingoBall, NumberChip } from '@/components/ui/bingo-ball';
 import { useWakeLock, useConnectionHealth, ConnectionBanner } from '@anchor-nights/kit/tv';
 import { useRealtimeChannel } from '@/hooks/use-realtime-channel';
 import { useBuildCheck } from '@/hooks/use-build-check';
+import { useSplitView } from '@/hooks/use-split-view';
 import { NewVersionBanner } from '@/components/new-version-banner';
 import { formatPounds, getSnowballCallsLabel, getSnowballCallsRemaining, isSnowballJackpotEligible, isSnowballPotUnknown } from '@/lib/snowball';
 import { isFreshGameState } from '@/lib/game-state-version';
@@ -25,8 +26,13 @@ import { getRequiredSelectionCountForStage } from '@/lib/win-stages';
 import { logError } from '@/lib/log-error';
 import { getNumberNickname } from '@/lib/number-nicknames';
 import { newClaimRequestId } from '@/lib/claim-request-id';
+import { NumberBoard, getBoardCellState } from '@/components/host/number-board';
 import { PreGameBriefing } from '@/components/host/pre-game-briefing';
 import { HostAlert, PrizeGivenToggle, StatCell, StatusStrip, VerdictPanel } from '@/components/host/live-game-parts';
+
+// On the opened Duo held sideways a dialog sits in the left half, over the
+// controls, so it is never bent across the fold.
+const DIALOG_IN_LEFT_HALF = 'fold-wide:mr-auto fold-wide:max-h-[calc(100dvh-24px)] fold-wide:max-w-[435px]';
 
 type Game = Database['public']['Tables']['games']['Row'];
 type GameState = Database['public']['Tables']['game_states']['Row'];
@@ -90,9 +96,15 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
     // outage. Collapsing the two into "currentSnowballPot is null" is what let a
     // failed request quietly withhold a jackpot.
     const [potLoadState, setPotLoadState] = useState<'not-applicable' | 'loading' | 'loaded' | 'failed'>('not-applicable');
+    const isSplit = useSplitView();
     const [isCallingNumber, setIsCallingNumber] = useState(false);
     const [actionError, setActionError] = useState<string | null>(null);
     const [showValidationModal, setShowValidationModal] = useState(false);
+    const claimPaneRef = useRef<HTMLElement | null>(null);
+    // The sheet moves focus into the claim by itself; the pane has to be told.
+    useEffect(() => {
+        if (isSplit && showValidationModal) claimPaneRef.current?.focus();
+    }, [isSplit, showValidationModal]);
     // The claim on screen (spec 5.2). The numbers are in TAP order, because
     // that is the order the TV and phones show them as the caller reads them.
     const [selectedNumbers, setSelectedNumbers] = useState<number[]>([]);
@@ -1727,475 +1739,21 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
         ? `${unplayedStages.slice(0, -1).join(', ')} and ${unplayedStages[unplayedStages.length - 1]}`
         : (unplayedStages[0] ?? '');
 
-    return (
-        <div className="relative">
-            {/* Status strips, full width under the header. */}
-            {isGameCompleted && <StatusStrip icon={Check} tone="quiet">Game completed</StatusStrip>}
-            {currentGameState.on_break && <StatusStrip icon={Coffee}>On break · calling paused</StatusStrip>}
-            {currentGameState.paused_for_validation && <StatusStrip icon={Pause}>Checking a claim</StatusStrip>}
+    // Taps are refused until the server has started the check. Say so, rather
+    // than show a grid that looks ready and loses the first few numbers.
+    const isClaimStarting = claimAttemptId === null && claimVerdict === null;
 
-            <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-4 pb-24 pt-4">
-                {/* View only: another host has control of this game. */}
-                {!isController && (
-                    <Card className="flex flex-col gap-3 border-line-strong p-4">
-                        <div className="flex flex-col gap-1">
-                            <Kicker>View only</Kicker>
-                            <p className="text-base leading-[1.45]">Another host is currently controlling this game.</p>
-                        </div>
-                        {canTakeControl && (
-                            <Button
-                                variant="primary"
-                                size="lg"
-                                block
-                                className="px-4"
-                                onClick={handleTakeControl}
-                                disabled={isTakingControl}
-                            >
-                                {isTakingControl ? 'Taking control…' : 'Take control'}
-                            </Button>
-                        )}
-                    </Card>
-                )}
-
-                {/* Connection banner. Shows during a reconnect, and auto-refreshes
-                    only when the browser believes it is online AND the host is not
-                    mid-way through something a reload would throw away. */}
-                <ConnectionBanner
-                    visible={health.shouldShowBanner}
-                    shouldAutoRefresh={health.shouldAutoRefresh}
-                    hasUnsavedWork={hasUnsavedWork}
-                    confirmMessage="Reloading will clear what is on screen, including any numbers you have tapped in. Reload anyway?"
-                />
-
-                <NewVersionBanner visible={showNewVersionPrompt} onReload={reloadForNewVersion} />
-
-                {/* Alerts. Hidden while any modal that renders the same error inside
-                    itself is open, because that is where the host can actually see it. */}
-                {actionError && !isActionErrorShownInModal && (
-                    <HostAlert className="p-4">{actionError}</HostAlert>
-                )}
-
-                {/* Main card */}
-                <Card accent className="flex flex-col items-center gap-3.5 px-4 pb-4 pt-5 text-center">
-                    {currentGameState.numbers_called_count === 0 ? (
-                        // Pre-game briefing. It runs to its full length and the
-                        // page scrolls; the control pad follows straight after it.
-                        <PreGameBriefing
-                            game={game}
-                            currentSnowballPot={currentSnowballPot}
-                            isFirstGameOfSession={isFirstGameOfSession}
-                        />
-                    ) : (
-                        <>
-                            {currentNickname && (
-                                <h2 className="mt-0.5 text-[32px] leading-[1.05] text-anchor-cream-text">
-                                    {currentNickname}
-                                </h2>
-                            )}
-                            {currentNumber ? (
-                                <BingoBall
-                                    number={currentNumber}
-                                    size={176}
-                                    numberScale={0.52}
-                                    className="shadow-[var(--anchor-shadow-gold),inset_0_-10px_24px_rgba(0,0,0,0.25)]"
-                                />
-                            ) : (
-                                // Edge case: numbers_called_count > 0 but no current number resolvable.
-                                // Keep a plain "Ready" disc for safety.
-                                <div className="flex h-[176px] w-[176px] shrink-0 items-center justify-center rounded-full border-[6px] border-anchor-cream-text bg-anchor-green text-base font-semibold text-anchor-cream-text">
-                                    Ready
-                                </div>
-                            )}
-
-                            <div className="grid w-full grid-cols-[auto_1px_auto_1px_minmax(0,auto)] justify-between gap-x-3.5 border-t border-line-gold pt-3.5">
-                                <StatCell label="Calls">
-                                    <span className="text-2xl font-semibold leading-[1.1] tabular-nums">{currentGameState.numbers_called_count}</span>
-                                </StatCell>
-                                <div aria-hidden="true" className="bg-line-gold" />
-                                <StatCell label="Playing for">
-                                    <span className="whitespace-nowrap text-2xl font-semibold leading-[1.1]">{currentStageName || 'Finished'}</span>
-                                </StatCell>
-                                <div aria-hidden="true" className="bg-line-gold" />
-                                <StatCell label="Prize">
-                                    {isStagePrizeMissing ? (
-                                        <span className="inline-flex items-center justify-center gap-1.5 text-base font-semibold leading-tight text-anchor-danger-text">
-                                            <TriangleAlert aria-hidden="true" size={18} className="shrink-0" />
-                                            Prize not set
-                                        </span>
-                                    ) : (
-                                        <span className="break-words font-display text-[26px] leading-[1.1] text-anchor-gold-bright">{plannedStagePrize}</span>
-                                    )}
-                                </StatCell>
-                            </div>
-                            {isSnowballGame && (
-                                <div className="flex w-full items-center justify-between gap-3 rounded-card border border-line-gold bg-anchor-green-raised px-3.5 py-3 text-left">
-                                    {currentSnowballPot && snowballCallsLabel ? (
-                                        <>
-                                            <div className="flex flex-col gap-0.5">
-                                                <Kicker className="text-[11px]">Snowball jackpot</Kicker>
-                                                <span className="font-display text-[28px] leading-none text-anchor-gold-bright">
-                                                    £{formatPounds(Number(currentSnowballPot.current_jackpot_amount))}
-                                                </span>
-                                            </div>
-                                            {typeof snowballCallsRemaining === 'number' && snowballCallsRemaining > 0 ? (
-                                                <div className="flex flex-col items-end gap-0.5 text-right">
-                                                    <span className="text-[28px] font-bold leading-none tabular-nums">{snowballCallsRemaining}</span>
-                                                    <span className="text-xs font-semibold tabular-nums text-anchor-sage">
-                                                        {snowballCallsRemaining === 1 ? 'call left' : 'calls left'}
-                                                        {` · ${currentGameState.numbers_called_count} of ${currentSnowballPot.current_max_calls}`}
-                                                    </span>
-                                                </div>
-                                            ) : (
-                                                // The last qualifying call, or the window has
-                                                // closed: the label says which, in its own words.
-                                                <div className="flex flex-col items-end gap-0.5 text-right">
-                                                    <span className="text-lg font-bold leading-tight">{snowballCallsLabel}</span>
-                                                    <span className="text-xs font-semibold tabular-nums text-anchor-sage">
-                                                        {`${currentGameState.numbers_called_count} of ${currentSnowballPot.current_max_calls} calls`}
-                                                    </span>
-                                                </div>
-                                            )}
-                                        </>
-                                    ) : potLoadState === 'failed' ? (
-                                        <p className="flex items-start gap-2 text-[15px] font-semibold leading-snug" role="alert">
-                                            <TriangleAlert aria-hidden="true" size={18} className="mt-0.5 shrink-0 text-anchor-danger-text" />
-                                            <span>
-                                                Snowball pot could not be loaded. Still retrying. Do not record a Full
-                                                House on this game until the jackpot figure appears here.
-                                            </span>
-                                        </p>
-                                    ) : potLoadState === 'loading' ? (
-                                        <p className="text-[15px] font-semibold text-anchor-sage">Loading the snowball pot…</p>
-                                    ) : (
-                                        <p className="text-[15px] font-semibold text-anchor-sage">
-                                            Snowball countdown unavailable: this game is not linked to a snowball pot.
-                                        </p>
-                                    )}
-                                </div>
-                            )}
-                        </>
-                    )}
-                </Card>
-
-                {potNeedsSettling && (
-                    <Card accent className="flex flex-col gap-3 p-4">
-                        <div className="flex flex-col gap-1.5">
-                            <Kicker>Needs attention</Kicker>
-                            <h2 className="text-2xl leading-[1.1] text-anchor-cream-text">The game ended but the snowball pot did not update</h2>
-                            <p className="text-sm leading-[1.45] text-anchor-sage">
-                                The jackpot is still showing its old figure. Trying again is safe: if it did
-                                move after all, this will say so and change nothing.
-                            </p>
-                            {pendingRedirect && (
-                                <p className="text-sm leading-[1.45] text-anchor-sage">
-                                    Settle it before you move on if you can. If you carry on without it, ask an
-                                    admin to settle it from the host console.
-                                </p>
-                            )}
-                        </div>
-                        <Button
-                            variant="primary"
-                            size="lg"
-                            block
-                            className="px-4"
-                            onClick={handleRetrySettlement}
-                            disabled={isSettlingPot}
-                        >
-                            {isSettlingPot ? 'Settling…' : 'Settle the pot'}
-                        </Button>
-                        {pendingRedirect && (
-                            <Button
-                                variant="ghost"
-                                tone="quiet"
-                                size="sm"
-                                block
-                                onClick={handleCarryOnWithoutSettling}
-                                disabled={isSettlingPot}
-                            >
-                                {pendingRedirect === '/host' ? 'Leave without settling' : 'Go to the next game without settling'}
-                            </Button>
-                        )}
-                    </Card>
-                )}
-
-                {/* The way out of a claim pause.
-
-                    Resume used to live ONLY inside the validation modal. "Close and
-                    stay paused" closes that modal and leaves paused_for_validation
-                    true, and every control on this pad is disabled while it is: no
-                    Next Number, no Break, no Undo, no Resume. The host was stuck with
-                    nothing to press, and the Post Win modal's own copy told them to
-                    "Resume ... from the main pad", which did not exist. The only way
-                    out was to reopen Check Claim and cancel it.
-
-                    Once the stage has a winner, Resume is refused (X4): "Close and
-                    stay paused" then "Resume calling" used to carry on calling for a
-                    prize that had already gone. The way out is then Continue to the
-                    next stage, or Check another claimant for a tie. */}
-                {isPausedForValidation && !isGameCompleted && (
-                    isCurrentStageWon ? (
-                        <Card className={cn("flex flex-col gap-3 border-line-strong p-4", !isController && "pointer-events-none")}>
-                            <div className="flex flex-col gap-1">
-                                <Kicker>Stage won</Kicker>
-                                <p className="text-base leading-[1.45]">
-                                    {currentStageName} has been won. Move on when the room is ready, or check
-                                    another claimant if someone else has the same win.
-                                </p>
-                            </div>
-                            <Button
-                                variant="primary"
-                                size="lg"
-                                block
-                                className="px-4"
-                                onClick={() => { void handleContinueAfterStageWon(); }}
-                                disabled={!isController || isAdvancing || isPausing}
-                            >
-                                {isAdvancing
-                                    ? 'Working…'
-                                    : hasNextStage && nextStageName ? `Continue to ${nextStageName}` : 'Finish this game'}
-                            </Button>
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                block
-                                onClick={() => { void handleBeginClaimCheck(true); }}
-                                disabled={!isController || isPausing || isAdvancing}
-                            >
-                                {isPausing ? 'Starting…' : 'Check another claimant'}
-                            </Button>
-                        </Card>
-                    ) : (
-                        <Card className={cn("flex flex-col gap-3 border-line-strong p-4", !isController && "pointer-events-none")}>
-                            <div className="flex flex-col gap-1">
-                                <Kicker>Paused for a claim check</Kicker>
-                                <p className="text-base leading-[1.45]">Calling is on hold until you resume.</p>
-                            </div>
-                            <Button
-                                variant="primary"
-                                size="lg"
-                                block
-                                className="px-4"
-                                onClick={handleResumeGame}
-                                disabled={!isController || isResuming}
-                            >
-                                {isResuming ? 'Resuming…' : 'Resume calling'}
-                            </Button>
-                        </Card>
-                    )
-                )}
-
-                {/* Control pad. A control that cannot be used stays on screen,
-                    dimmed, so the host can see it is there and why it is off. */}
-                <div className="flex flex-col gap-3">
-                    <div className={cn("flex flex-col gap-3", !isController && "pointer-events-none")}>
-                        <Button
-                            variant="primary"
-                            size="xl"
-                            onClick={handleCallNextNumber}
-                            disabled={isNextNumberDisabled}
-                        >
-                            {isCallingNumber
-                                ? 'Calling…'
-                                : currentGameState.numbers_called_count >= 90
-                                    ? 'All numbers called'
-                                    : currentGameState.numbers_called_count === 0 ? 'Call the first number' : 'Next number'}
-                        </Button>
-
-                        <div className="grid grid-cols-2 gap-3">
-                            <Button
-                                variant={currentGameState.on_break ? 'primary' : 'outline'}
-                                size="lg"
-                                className="min-h-[60px] px-3"
-                                onClick={handleToggleBreak}
-                                disabled={isBreakToggleDisabled}
-                            >
-                                {isTogglingBreak
-                                    ? (currentGameState.on_break ? 'Resuming…' : 'Starting break…')
-                                    : (currentGameState.on_break ? 'Resume session' : 'Take a break')}
-                            </Button>
-
-                            <Button
-                                variant="outline"
-                                size="lg"
-                                className="min-h-[60px] px-3"
-                                onClick={() => { void handleBeginClaimCheck(false); }}
-                                disabled={isValidateButtonDisabled}
-                            >
-                                {isPausing ? 'Pausing…' : 'Check claim'}
-                            </Button>
-                        </div>
-                    </div>
-
-                    {/* Secondary controls. Winners and prizes stays open to a host
-                        who is only watching, so it sits outside the locked block. */}
-                    <div className="flex flex-wrap justify-center gap-2">
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="px-3.5"
-                            onClick={handleOpenUndoModal}
-                            disabled={isVoidLastNumberDisabled}
-                        >
-                            <Undo2 aria-hidden="true" size={18} className="shrink-0" />
-                            Undo last call
-                        </Button>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="px-3.5"
-                            onClick={() => { setEndGameError(null); setShowEndGameModal(true); }}
-                            disabled={!isController || isGameNotInProgress || isGameCompleted}
-                        >
-                            <Flag aria-hidden="true" size={18} className="shrink-0" />
-                            End game
-                        </Button>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="px-3.5 text-anchor-gold-bright"
-                            onClick={() => {
-                                setActionError(null);
-                                setShowSessionWinnersModal(true);
-                                // Pick up anything another device recorded. The list is
-                                // not live, so opening it is the moment to re-read it.
-                                void refreshWinnerLists();
-                            }}
-                        >
-                            <Trophy aria-hidden="true" size={18} className="shrink-0" />
-                            Winners &amp; prizes ({sessionWinners.length})
-                        </Button>
-                    </div>
-
-                    {/* Manual Snowball Win.
-
-                        Offered only while the jackpot window is genuinely open, and only
-                        during Full House. It used to be offered at any stage and at any
-                        call count, and it set p_force_snowball_jackpot, which skipped the
-                        window check inside record_winner_atomic entirely. So the button
-                        paid the full pot after the window had closed, on a stage that was
-                        not Full House, with nothing recording that it had been forced.
-
-                        The database now refuses to award the jackpot outside the window on
-                        this route as well. Hiding the button when it cannot legitimately
-                        be used is the other half: a control that silently records an
-                        ordinary win instead of the jackpot the host thought they were
-                        awarding would be worse than no control. */}
-                    {isSnowballGame && currentSnowballPot && isSnowballEligibilityStage && (
-                        <div className={cn("flex flex-col items-center gap-2", !isController && "pointer-events-none opacity-45")}>
-                            {isSnowballJackpotWindowOpen ? (
-                                <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => {
-                                        setActionError(null);
-                                        setPrizeDescription(`£${formatPounds(Number(currentSnowballPot.current_jackpot_amount))} (Manual Snowball Win)`);
-                                        // Fresh key per award. This path pays the jackpot, so
-                                        // it is the one where a retried tap costs real money.
-                                        manualSnowballRequestIdRef.current = newClaimRequestId();
-                                        setShowManualSnowballModal(true);
-                                    }}
-                                >
-                                    Manual snowball win
-                                </Button>
-                            ) : (
-                                <p className="max-w-sm text-center text-[13px] leading-snug text-anchor-sage">
-                                    The jackpot window has closed, so the jackpot cannot be awarded from this
-                                    screen. A Full House still records as a normal win.
-                                </p>
-                            )}
-                        </div>
-                    )}
-                </div>
-
-                {/* Recent calls, newest first: the ball on screen leads, with the
-                    bright border. The right edge fades where the row runs on. */}
-                <div className="flex flex-col gap-2.5">
-                    <div className="flex items-baseline justify-between">
-                        <Kicker>Recent calls</Kicker>
-                        <span className="text-[13px] font-medium text-anchor-sage">Newest first</span>
-                    </div>
-                    {recentCalls.length === 0 ? (
-                        <p className="text-sm text-anchor-sage">No history yet</p>
-                    ) : (
-                        <div className="mask-linear-fade-right flex gap-2 overflow-x-auto pb-1 pr-9">
-                            {recentCalls.map((num, i) => (
-                                <NumberChip
-                                    key={num}
-                                    number={num}
-                                    size={52}
-                                    latest={i === 0}
-                                    className={i === 0 ? 'animate-fade-in' : undefined}
-                                />
-                            ))}
-                        </div>
-                    )}
-                </div>
-
-                {/* Winners this game */}
-                {currentWinners.length > 0 && (
-                    <Card className="flex flex-col">
-                        <div className="flex items-baseline justify-between gap-3 border-b border-line-gold px-4 py-3.5">
-                            <h3 className="text-[22px] text-anchor-cream-text">Winners this game</h3>
-                            <span className="text-[13px] text-anchor-sage">Anonymous</span>
-                        </div>
-                        <div className="divide-y divide-line">
-                            {currentWinners.map(winner => {
-                                // X14: a voided win is not a prize owed. It used to
-                                // look like any other on this card, with a working
-                                // Give Prize button; set_winner_prize_given now
-                                // refuses it too.
-                                const isVoid = winner.is_void === true;
-                                // X22: the ordinary share plus the jackpot share.
-                                const totalLine = describeWinnerTotal(winnerTotalPence(winner));
-                                return (
-                                    <div key={winner.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
-                                        <div className="flex min-w-0 flex-col gap-0.5">
-                                            <Kicker className="text-[11px]">
-                                                {winner.stage}
-                                                {winner.call_count_at_win !== null ? ` · call ${winner.call_count_at_win}` : ''}
-                                            </Kicker>
-                                            <span className={cn("break-words text-lg font-semibold", isVoid && "line-through")}>
-                                                {winner.prize_description || 'No prize description'}
-                                            </span>
-                                            {totalLine && (
-                                                <span className="text-[13px] text-anchor-sage">{totalLine}</span>
-                                            )}
-                                        </div>
-                                        {isVoid ? (
-                                            <Badge variant="danger" className="shrink-0">Void</Badge>
-                                        ) : (
-                                            <PrizeGivenToggle
-                                                given={winner.prize_given || false}
-                                                label="Give prize"
-                                                onToggle={() => handleTogglePrize(winner.id, winner.prize_given || false)}
-                                                disabled={!canTogglePrize}
-                                            />
-                                        )}
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </Card>
-                )}
-            </div>
-
-            {/* Claim sheet */}
-            <Sheet
-                isOpen={showValidationModal}
-                onClose={() => {
-                    if (!currentGameState.paused_for_validation) setShowValidationModal(false);
-                }}
-                showCloseButton={false}
-                title="Check claim"
-                size="tall"
-                bodyClassName="pb-3"
-                header={
+    // The claim, in three parts, so it can be drawn in the sheet (folded) or in
+    // the control pane (opened) from one source. They share this component's
+    // state directly: passing some twenty values through props is where a mistake
+    // would pay the wrong person.
+    const claimHeader = (
                     // The top of the sheet changes with the claim: the count while
                     // the host taps, then the verdict. It scrolls within itself on
                     // a short phone, so the grid and the buttons under it are
                     // never pushed off the screen.
-                    <div className="flex max-h-[52dvh] flex-col gap-2 overflow-y-auto">
-                        <Kicker>Check claim · {currentStageName || 'this stage'}</Kicker>
+                    <div className="flex max-h-[52dvh] flex-col gap-2 overflow-y-auto split:max-h-none split:overflow-visible">
+                        <Kicker className={missingLastBall !== null ? 'split-stack:hidden' : undefined}>Check claim · {currentStageName || 'this stage'}</Kicker>
 
                         {/* Suppressed while Record Winner is stacked on top of this
                             sheet: that one renders the same error where the host is
@@ -2228,23 +1786,23 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                             stands down while that question is on screen, because the
                             question says the same thing and needs the room. */}
                         {claimVerdict !== 'valid' && missingLastBall === null && (
-                            <div aria-live="polite" className="flex flex-col gap-2">
+                            <div aria-live="polite" className={cn("flex flex-col gap-2", claimVerdict !== null && "split-stack:hidden")}>
                                 {isStageValidForClaimCheck ? (
                                     <>
                                         <div className="flex items-end justify-between gap-3">
                                             {claimVerdict === null ? (
-                                                <h2 className="text-[26px] leading-[1.05] text-anchor-cream-text">Tap the numbers as they are read out</h2>
+                                                <h2 className="text-[26px] leading-[1.05] text-anchor-cream-text">{isClaimStarting ? 'Starting the check…' : 'Tap the numbers as they are read out'}</h2>
                                             ) : (
                                                 <p className="text-[15px] font-semibold text-anchor-sage">Numbers tapped</p>
                                             )}
                                             <p className="flex shrink-0 items-baseline font-display tabular-nums">
-                                                <span className="text-[56px] leading-[0.9] text-anchor-gold-bright">{selectedNumbers.length}</span>
+                                                <span className="text-[56px] leading-[0.9] text-anchor-gold-bright split:text-[44px]">{selectedNumbers.length}</span>
                                                 <span className={cn("text-[28px] leading-none", isClaimCountMet ? "text-anchor-gold-bright" : "text-anchor-sage")}>
                                                     /{requiredSelectionCount}
                                                 </span>
                                             </p>
                                         </div>
-                                        <p className="flex items-center gap-2 text-sm font-semibold">
+                                        <p className={cn("flex items-center gap-2 text-sm font-semibold", claimVerdict !== null && "split:hidden")}>
                                             <span
                                                 aria-hidden="true"
                                                 className={cn(
@@ -2275,34 +1833,22 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                             cheaper Undo Last Call has a confirmation. Skip is now
                             separated (it sits in the footer), quieter, and confirmed. */}
                         {claimVerdict === 'valid' ? (
-                            <VerdictPanel tone="success" title="Valid claim">
+                            <VerdictPanel
+                                tone="success"
+                                title="Valid claim"
+                                actions={<Button variant="primary" size="md" block onClick={handleOpenRecordWinnerModal}>Record winner</Button>}
+                            >
                                 <p className="text-[15px] leading-[1.45]">
                                     All {selectedNumbers.length} numbers have been called, including the last ball. Check the
                                     paper ticket, then record the win. The TV shows it once you do.
                                 </p>
-                                <Button variant="primary" size="md" block onClick={handleOpenRecordWinnerModal}>Record winner</Button>
                             </VerdictPanel>
                         ) : claimVerdict === 'invalid' || claimVerdict === 'late' ? (
-                            <VerdictPanel tone="danger" title={claimVerdict === 'late' ? 'Too late' : 'Not a valid claim'}>
-                                {claimVerdict === 'late' ? (
-                                    <p className="text-[15px] leading-[1.45]">
-                                        {`The claim had to include ${currentNumber ?? 'the last number called'}.`}
-                                    </p>
-                                ) : (
-                                    <div className="flex flex-col gap-2">
-                                        <p className="text-[15px] leading-[1.45]">Numbers not called:</p>
-                                        <ul className="flex flex-wrap gap-1.5">
-                                            {claimNumbersNotCalled.map((n) => (
-                                                <li
-                                                    key={n}
-                                                    className="flex h-10 min-w-10 items-center justify-center rounded-card border-2 border-white bg-anchor-danger px-1.5 text-lg font-bold tabular-nums text-white"
-                                                >
-                                                    {n}
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    </div>
-                                )}
+                            <VerdictPanel
+                                tone="danger"
+                                title={claimVerdict === 'late' ? 'Too late' : 'Not a valid claim'}
+                                actions={
+                                    <>
                                 <Button
                                     variant="outline"
                                     size="md"
@@ -2322,6 +1868,28 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                                 >
                                     {isPausing ? 'Starting…' : 'Check another claimant'}
                                 </Button>
+                                    </>
+                                }
+                            >
+                                {claimVerdict === 'late' ? (
+                                    <p className="text-[15px] leading-[1.45]">
+                                        {`The claim had to include ${currentNumber ?? 'the last number called'}.`}
+                                    </p>
+                                ) : (
+                                    <div className="flex flex-col gap-2">
+                                        <p className="text-[15px] leading-[1.45]">Numbers not called:</p>
+                                        <ul className="flex flex-wrap gap-1.5">
+                                            {claimNumbersNotCalled.map((n) => (
+                                                <li
+                                                    key={n}
+                                                    className="flex h-10 min-w-10 items-center justify-center rounded-card border-2 border-white bg-anchor-danger px-1.5 text-lg font-bold tabular-nums text-white"
+                                                >
+                                                    {n}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </div>
+                                )}
                             </VerdictPanel>
                         ) : missingLastBall !== null ? (
                             // The claim missed the last number called (spec 5.2, A1). The app
@@ -2334,24 +1902,8 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                             <VerdictPanel
                                 tone="danger"
                                 title="The last number is not in this claim"
-                                lead={
-                                    <span
-                                        aria-hidden="true"
-                                        className="inline-flex h-10 min-w-10 shrink-0 items-center justify-center rounded-card bg-anchor-gold-bright px-1.5 text-lg font-bold tabular-nums text-anchor-charcoal"
-                                    >
-                                        {missingLastBall.lastNumber}
-                                    </span>
-                                }
-                            >
-                                {actionError && <HostAlert>{actionError}</HostAlert>}
-                                <p className="text-[15px] font-semibold leading-[1.45]">
-                                    This claim does not include the last number called ({missingLastBall.lastNumber}). Did they call before {missingLastBall.lastNumber} was announced?
-                                </p>
-                                {!missingLastBall.undoAvailable && (
-                                    <p className="text-sm leading-[1.45] text-anchor-sage">
-                                        A number has already been undone once for this claim, so it can only be rejected as late now.
-                                    </p>
-                                )}
+                                actions={
+                                    <>
                                 {missingLastBall.undoAvailable && (
                                     <Button
                                         variant="outline"
@@ -2383,13 +1935,33 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                                 >
                                     Change the numbers
                                 </Button>
+                                    </>
+                                }
+                                lead={
+                                    <span
+                                        aria-hidden="true"
+                                        className="inline-flex h-10 min-w-10 shrink-0 items-center justify-center rounded-card bg-anchor-gold-bright px-1.5 text-lg font-bold tabular-nums text-anchor-charcoal"
+                                    >
+                                        {missingLastBall.lastNumber}
+                                    </span>
+                                }
+                            >
+                                {actionError && <HostAlert>{actionError}</HostAlert>}
+                                <p className="text-[15px] font-semibold leading-[1.45]">
+                                    This claim does not include the last number called ({missingLastBall.lastNumber}). Did they call before {missingLastBall.lastNumber} was announced?
+                                </p>
+                                {!missingLastBall.undoAvailable && (
+                                    <p className="text-sm leading-[1.45] text-anchor-sage">
+                                        A number has already been undone once for this claim, so it can only be rejected as late now.
+                                    </p>
+                                )}
                             </VerdictPanel>
                         ) : !isStageValidForClaimCheck ? (
                             <p className="text-[15px] font-semibold leading-[1.45]">Check the game&apos;s stages in the admin screen, then try again.</p>
                         ) : null}
                     </div>
-                }
-                footer={
+    );
+    const claimFooter = (
                     <>
                         {/* Read-back. The host is comparing a paper ticket against a
                             grid of ninety cells; asking them to verify the tap by
@@ -2401,7 +1973,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                             reach "Check Win" unnoticed. A long claim (Two Lines, Full
                             House) drops its numbers onto a line of their own. */}
                         {selectedNumbers.length > 0 && claimVerdict === null && (
-                            <div aria-live="polite" className="flex flex-col gap-1">
+                            <div aria-live="polite" className={cn("flex flex-col gap-1", missingLastBall !== null && "split:hidden")}>
                                 <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
                                     <Kicker className="text-[11px]">Tapped</Kicker>
                                     <span className={cn(
@@ -2463,9 +2035,8 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                             </div>
                         </div>
                     </>
-                }
-            >
-                {/* The claim grid.
+    );
+    /* The claim grid.
 
                     This is the screen where a mis-tap pays the wrong person,
                     and it was the least forgiving screen in the app. Ten
@@ -2486,35 +2057,15 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
 
                     Locked once the server has given its verdict: the verdict
                     belongs to exactly these numbers. A different claim is
-                    Check another claimant. */}
-                <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-10">
+                    Check another claimant. */
+    const claimGrid = (
+                <div aria-busy={isClaimStarting} className={cn("grid grid-cols-6 gap-1.5 sm:grid-cols-10", isClaimStarting && "opacity-40")}>
                     {Array.from({ length: 90 }, (_, i) => i + 1).map(num => {
                         const isSelected = selectedNumbers.includes(num);
                         const isCalled = calledNumberSet.has(num);
                         const isLastCalled = num === currentNumber;
 
-                        // Uncalled: sunk and quiet. Anything tapped that is
-                        // not called is the fault the host needs to see, so
-                        // it is the loudest state on the grid.
-                        let buttonStyle = "border border-anchor-gold-bright/[0.12] bg-anchor-green-deep text-anchor-sage";
-
-                        if (isSelected) {
-                            if (isCalled) {
-                                buttonStyle = "border-2 border-anchor-cream-text bg-anchor-cream-text font-bold text-anchor-green-deep";
-                            } else {
-                                buttonStyle = "border-2 border-white bg-anchor-danger font-bold text-white";
-                            }
-                        } else if (isLastCalled) {
-                            buttonStyle = "border-2 border-anchor-gold-bright bg-anchor-gold-bright font-bold text-anchor-charcoal";
-                        } else if (isCalled) {
-                            buttonStyle = "border border-anchor-gold-bright bg-anchor-green-raised font-semibold text-anchor-cream-text";
-                        }
-
-                        const stateLabel = isSelected
-                            ? (isCalled ? 'selected, called' : 'selected, NOT called')
-                            : isLastCalled
-                                ? 'last ball called'
-                                : isCalled ? 'called' : 'not called';
+                        const cell = getBoardCellState({ isSelected, isCalled, isLastCalled });
 
                         return (
                             <button
@@ -2522,10 +2073,10 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                                 type="button"
                                 onClick={() => handleToggleNumber(num)}
                                 aria-pressed={isSelected}
-                                aria-label={`${num}, ${stateLabel}`}
+                                aria-label={`${num}, ${cell.label}`}
                                 className={cn(
                                     "relative flex aspect-square min-h-12 cursor-pointer items-center justify-center rounded-card p-0 font-sans text-xl tabular-nums transition-colors duration-150 ease-anchor disabled:cursor-default",
-                                    buttonStyle
+                                    cell.className
                                 )}
                                 disabled={!isController || claimVerdict !== null || claimAttemptId === null}
                             >
@@ -2541,6 +2092,641 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                         );
                     })}
                 </div>
+    );
+    // Opened, the claim takes over the control pane and is tapped on the board.
+    const claimInPane = isSplit && showValidationModal;
+
+    const manualSnowballButton = (
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="split:px-3"
+                                    onClick={() => {
+                                        setActionError(null);
+                                        setPrizeDescription(`£${formatPounds(Number(currentSnowballPot?.current_jackpot_amount))} (Manual Snowball Win)`);
+                                        // Fresh key per award. This path pays the jackpot, so
+                                        // it is the one where a retried tap costs real money.
+                                        manualSnowballRequestIdRef.current = newClaimRequestId();
+                                        setShowManualSnowballModal(true);
+                                    }}
+                                >
+                                    Manual snowball win
+                                </Button>
+    );
+
+    const prizeValue = isStagePrizeMissing ? (
+        <span className="inline-flex items-center gap-1.5 text-base font-semibold leading-tight text-anchor-danger-text">
+            <TriangleAlert aria-hidden="true" size={18} className="shrink-0" />
+            Prize not set
+        </span>
+    ) : (
+        <span className="line-clamp-2 min-w-0 break-words font-display text-[22px] leading-[1.1] text-anchor-gold-bright">{plannedStagePrize}</span>
+    );
+
+    return (
+        <div className="relative split:flex split:min-h-0 split:flex-1 split:flex-col">
+            {/* Status strips, full width under the header. */}
+            {isGameCompleted && <StatusStrip icon={Check} tone="quiet">Game completed</StatusStrip>}
+            {/* Opened, the strip would cost the control pane about 32px, so the
+                disabled Next number button says it instead. */}
+            {currentGameState.on_break && (
+                <div className="split:hidden">
+                    <StatusStrip icon={Coffee}>On break · calling paused</StatusStrip>
+                </div>
+            )}
+            {/* Opened, the claim panel and the paused card say this themselves. */}
+            {currentGameState.paused_for_validation && (
+                <div className="split:hidden">
+                    <StatusStrip icon={Pause}>Checking a claim</StatusStrip>
+                </div>
+            )}
+
+            {/* One column folded. Opened, two panes that meet exactly on the fold
+                (see the split variants in globals.css). */}
+            <div className="mx-auto w-full max-w-2xl px-4 pb-24 pt-4 split:grid split:min-h-0 split:max-w-[1120px] split:flex-1 split:p-0 split-wide:grid-cols-2 split-wide:grid-rows-[minmax(0,1fr)] fold-wide:grid-cols-[475.5px_minmax(0,1fr)] split-stack:grid-cols-1 split-stack:grid-rows-[minmax(0,1fr)_475.5px]">
+            {claimInPane ? (
+                <div className="flex min-h-0 split-wide:pb-[34px] split-wide:pl-4 split-wide:pr-3 split-wide:pt-2.5 split-stack:px-4 split-stack:py-2">
+                    <section
+                        ref={claimPaneRef}
+                        tabIndex={-1}
+                        aria-label="Check claim"
+                        className="flex min-h-0 w-full flex-col rounded-card border border-t-[3px] border-line-gold border-t-card-accent bg-surface outline-none"
+                    >
+                        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-2 pt-2.5">{claimHeader}</div>
+                        <div className="flex shrink-0 flex-col gap-2 border-t border-line-gold px-4 py-2">{claimFooter}</div>
+                    </section>
+                </div>
+            ) : (
+            <div className="flex flex-col gap-4 split:min-h-0 split:gap-2 split:overflow-y-auto split-wide:pb-[34px] split-wide:pl-4 split-wide:pr-3 split-wide:pt-2.5 split-stack:grid split-stack:grid-cols-2 split-stack:content-start split-stack:gap-x-3 split-stack:px-4 split-stack:py-2">
+                {/* View only: another host has control of this game. */}
+                {!isController && (
+                    <Card className="flex flex-col gap-3 border-line-strong p-4 split-stack:col-span-2">
+                        <div className="flex flex-col gap-1">
+                            <Kicker>View only</Kicker>
+                            <p className="text-base leading-[1.45]">Another host is currently controlling this game.</p>
+                        </div>
+                        {canTakeControl && (
+                            <Button
+                                variant="primary"
+                                size="lg"
+                                block
+                                className="px-4"
+                                onClick={handleTakeControl}
+                                disabled={isTakingControl}
+                            >
+                                {isTakingControl ? 'Taking control…' : 'Take control'}
+                            </Button>
+                        )}
+                    </Card>
+                )}
+
+                {/* Connection banner. Shows during a reconnect, and auto-refreshes
+                    only when the browser believes it is online AND the host is not
+                    mid-way through something a reload would throw away. */}
+                <ConnectionBanner
+                    visible={health.shouldShowBanner}
+                    shouldAutoRefresh={health.shouldAutoRefresh}
+                    hasUnsavedWork={hasUnsavedWork}
+                    confirmMessage="Reloading will clear what is on screen, including any numbers you have tapped in. Reload anyway?"
+                />
+
+                <NewVersionBanner visible={showNewVersionPrompt} onReload={reloadForNewVersion} />
+
+                {/* Alerts. Hidden while any modal that renders the same error inside
+                    itself is open, because that is where the host can actually see it. */}
+                {actionError && !isActionErrorShownInModal && (
+                    <HostAlert className="p-4 split:p-3 split-stack:col-span-2">{actionError}</HostAlert>
+                )}
+
+                {/* Main card */}
+                <Card
+                    accent
+                    className={cn(
+                        "flex flex-col items-center gap-3.5 px-4 pb-4 pt-5 text-center split-wide:[--host-ball:116px] split-stack:[--host-ball:88px]",
+                        currentGameState.numbers_called_count === 0
+                            ? "split:items-start split:gap-2 split:py-3 split:text-left"
+                            : "split:grid split:grid-cols-[auto_minmax(0,1fr)] split:items-center split:gap-x-4 split:gap-y-2 split:py-2.5 split:text-left",
+                    )}
+                >
+                    {currentGameState.numbers_called_count === 0 ? (
+                        // Pre-game briefing. It runs to its full length and the
+                        // page scrolls; the control pad follows straight after it.
+                        <>
+                            <div className="w-full split:hidden">
+                                <PreGameBriefing
+                                    game={game}
+                                    currentSnowballPot={currentSnowballPot}
+                                    isFirstGameOfSession={isFirstGameOfSession}
+                                />
+                            </div>
+                            {/* Opened, the briefing has the other pane to itself. */}
+                            <div className="hidden w-full flex-col gap-2 split:flex">
+                                <Kicker>Ready to start</Kicker>
+                                <h2 className="text-[28px] leading-[1.05] text-anchor-cream-text">{game.name}</h2>
+                                <p className="text-base font-semibold">Playing for {currentStageName || 'the first stage'}</p>
+                                <div className="flex items-baseline gap-3 border-t border-line-gold pt-2">
+                                    <Kicker className="text-[11px]">Prize</Kicker>
+                                    {prizeValue}
+                                </div>
+                            </div>
+                        </>
+                    ) : (
+                        <>
+                            {currentNickname && (
+                                <h2 className="mt-0.5 text-[32px] leading-[1.05] text-anchor-cream-text split:col-start-2 split:row-start-1 split:mt-0 split:self-end split-wide:text-[26px] split-stack:text-[20px]">
+                                    {currentNickname}
+                                </h2>
+                            )}
+                            {currentNumber ? (
+                                <BingoBall
+                                    number={currentNumber}
+                                    size="var(--host-ball, 176px)"
+                                    numberScale={0.52}
+                                    className="split:col-start-1 split:row-span-2 split:row-start-1 shadow-[var(--anchor-shadow-gold),inset_0_-10px_24px_rgba(0,0,0,0.25)]"
+                                />
+                            ) : (
+                                // Edge case: numbers_called_count > 0 but no current number resolvable.
+                                // Keep a plain "Ready" disc for safety.
+                                <div className="flex h-[var(--host-ball,176px)] w-[var(--host-ball,176px)] shrink-0 split:col-start-1 split:row-span-2 split:row-start-1 items-center justify-center rounded-full border-[6px] border-anchor-cream-text bg-anchor-green text-base font-semibold text-anchor-cream-text">
+                                    Ready
+                                </div>
+                            )}
+
+                            <div className="grid w-full grid-cols-[auto_1px_auto_1px_minmax(0,auto)] justify-between gap-x-3.5 border-t border-line-gold pt-3.5 split:col-start-2 split:row-start-2 split:grid-cols-[auto_1px_minmax(0,1fr)] split:justify-start split:self-start split:pt-2">
+                                <StatCell label="Calls">
+                                    <span className="text-2xl font-semibold leading-[1.1] tabular-nums">{currentGameState.numbers_called_count}</span>
+                                </StatCell>
+                                <div aria-hidden="true" className="bg-line-gold" />
+                                <StatCell label="Playing for">
+                                    <span className="whitespace-nowrap text-2xl font-semibold leading-[1.1] split-stack:text-xl split-stack:leading-[1.2]">{currentStageName || 'Finished'}</span>
+                                </StatCell>
+                                <div aria-hidden="true" className="bg-line-gold split:hidden" />
+                                <div className="contents split:hidden">
+                                <StatCell label="Prize">
+                                    {isStagePrizeMissing ? (
+                                        <span className="inline-flex items-center justify-center gap-1.5 text-base font-semibold leading-tight text-anchor-danger-text">
+                                            <TriangleAlert aria-hidden="true" size={18} className="shrink-0" />
+                                            Prize not set
+                                        </span>
+                                    ) : (
+                                        <span className="break-words font-display text-[26px] leading-[1.1] text-anchor-gold-bright">{plannedStagePrize}</span>
+                                    )}
+                                </StatCell>
+                                </div>
+                            </div>
+                            {/* Opened, the prize has a line to itself: in the strip a long one was cut off. */}
+                            <div className="hidden items-baseline gap-3 border-t border-line-gold pt-2 split:col-span-2 split:flex">
+                                <Kicker className="text-[11px]">Prize</Kicker>
+                                {prizeValue}
+                            </div>
+                            {isSnowballGame && (
+                                <div className="flex w-full items-center justify-between gap-3 split:hidden rounded-card border border-line-gold bg-anchor-green-raised px-3.5 py-3 text-left">
+                                    {currentSnowballPot && snowballCallsLabel ? (
+                                        <>
+                                            <div className="flex flex-col gap-0.5">
+                                                <Kicker className="text-[11px]">Snowball jackpot</Kicker>
+                                                <span className="font-display text-[28px] leading-none text-anchor-gold-bright">
+                                                    £{formatPounds(Number(currentSnowballPot.current_jackpot_amount))}
+                                                </span>
+                                            </div>
+                                            {typeof snowballCallsRemaining === 'number' && snowballCallsRemaining > 0 ? (
+                                                <div className="flex flex-col items-end gap-0.5 text-right">
+                                                    <span className="text-[28px] font-bold leading-none tabular-nums">{snowballCallsRemaining}</span>
+                                                    <span className="text-xs font-semibold tabular-nums text-anchor-sage">
+                                                        {snowballCallsRemaining === 1 ? 'call left' : 'calls left'}
+                                                        {` · ${currentGameState.numbers_called_count} of ${currentSnowballPot.current_max_calls}`}
+                                                    </span>
+                                                </div>
+                                            ) : (
+                                                // The last qualifying call, or the window has
+                                                // closed: the label says which, in its own words.
+                                                <div className="flex flex-col items-end gap-0.5 text-right">
+                                                    <span className="text-lg font-bold leading-tight">{snowballCallsLabel}</span>
+                                                    <span className="text-xs font-semibold tabular-nums text-anchor-sage">
+                                                        {`${currentGameState.numbers_called_count} of ${currentSnowballPot.current_max_calls} calls`}
+                                                    </span>
+                                                </div>
+                                            )}
+                                        </>
+                                    ) : potLoadState === 'failed' ? (
+                                        <p className="flex items-start gap-2 text-[15px] font-semibold leading-snug" role="alert">
+                                            <TriangleAlert aria-hidden="true" size={18} className="mt-0.5 shrink-0 text-anchor-danger-text" />
+                                            <span>
+                                                Snowball pot could not be loaded. Still retrying. Do not record a Full
+                                                House on this game until the jackpot figure appears here.
+                                            </span>
+                                        </p>
+                                    ) : potLoadState === 'loading' ? (
+                                        <p className="text-[15px] font-semibold text-anchor-sage">Loading the snowball pot…</p>
+                                    ) : (
+                                        <p className="text-[15px] font-semibold text-anchor-sage">
+                                            Snowball countdown unavailable: this game is not linked to a snowball pot.
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+                        </>
+                    )}
+                </Card>
+
+                {/* Opened, the jackpot and Manual snowball win share one line. */}
+                {isSnowballGame && !isPausedForValidation && (
+                    <div className="hidden items-center gap-2 split:flex split-stack:order-last split-stack:col-span-2">
+                        <div className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 rounded-card border border-line-gold bg-anchor-green-raised px-3 py-1.5">
+                            {currentSnowballPot && snowballCallsLabel ? (
+                                <>
+                                    <span className="flex items-baseline gap-2">
+                                        <Kicker className="text-[11px]">Jackpot</Kicker>
+                                        <span className="font-display text-2xl leading-none text-anchor-gold-bright">£{formatPounds(Number(currentSnowballPot.current_jackpot_amount))}</span>
+                                    </span>
+                                    <span className="text-base font-bold leading-tight tabular-nums">{snowballCallsLabel}</span>
+                                </>
+                            ) : potLoadState === 'failed' ? (
+                                <p className="flex items-start gap-2 text-sm font-semibold leading-snug" role="alert">
+                                    <TriangleAlert aria-hidden="true" size={18} className="shrink-0 text-anchor-danger-text" />
+                                    <span>Snowball pot could not be loaded. Still retrying. Do not record a Full House until the jackpot appears here.</span>
+                                </p>
+                            ) : (
+                                <p className="text-sm font-semibold text-anchor-sage">
+                                    {potLoadState === 'loading' ? 'Loading the snowball pot…' : 'This game is not linked to a snowball pot.'}
+                                </p>
+                            )}
+                        </div>
+                        {currentSnowballPot && isSnowballEligibilityStage && currentGameState.numbers_called_count > 0 && (
+                            isSnowballJackpotWindowOpen ? (
+                                <div className={cn("shrink-0", !isController && "pointer-events-none opacity-45")}>
+                                    {manualSnowballButton}
+                                </div>
+                            ) : (
+                                <p className="max-w-[150px] shrink-0 text-[13px] leading-snug text-anchor-sage">A Full House now records as a normal win.</p>
+                            )
+                        )}
+                    </div>
+                )}
+
+                {potNeedsSettling && (
+                    <Card accent className="flex flex-col gap-3 p-4 split-stack:col-span-2">
+                        <div className="flex flex-col gap-1.5">
+                            <Kicker>Needs attention</Kicker>
+                            <h2 className="text-2xl leading-[1.1] text-anchor-cream-text">The game ended but the snowball pot did not update</h2>
+                            <p className="text-sm leading-[1.45] text-anchor-sage">
+                                The jackpot is still showing its old figure. Trying again is safe: if it did
+                                move after all, this will say so and change nothing.
+                            </p>
+                            {pendingRedirect && (
+                                <p className="text-sm leading-[1.45] text-anchor-sage">
+                                    Settle it before you move on if you can. If you carry on without it, ask an
+                                    admin to settle it from the host console.
+                                </p>
+                            )}
+                        </div>
+                        <Button
+                            variant="primary"
+                            size="lg"
+                            block
+                            className="px-4"
+                            onClick={handleRetrySettlement}
+                            disabled={isSettlingPot}
+                        >
+                            {isSettlingPot ? 'Settling…' : 'Settle the pot'}
+                        </Button>
+                        {pendingRedirect && (
+                            <Button
+                                variant="ghost"
+                                tone="quiet"
+                                size="sm"
+                                block
+                                onClick={handleCarryOnWithoutSettling}
+                                disabled={isSettlingPot}
+                            >
+                                {pendingRedirect === '/host' ? 'Leave without settling' : 'Go to the next game without settling'}
+                            </Button>
+                        )}
+                    </Card>
+                )}
+
+                {/* The way out of a claim pause.
+
+                    Resume used to live ONLY inside the validation modal. "Close and
+                    stay paused" closes that modal and leaves paused_for_validation
+                    true, and every control on this pad is disabled while it is: no
+                    Next Number, no Break, no Undo, no Resume. The host was stuck with
+                    nothing to press, and the Post Win modal's own copy told them to
+                    "Resume ... from the main pad", which did not exist. The only way
+                    out was to reopen Check Claim and cancel it.
+
+                    Once the stage has a winner, Resume is refused (X4): "Close and
+                    stay paused" then "Resume calling" used to carry on calling for a
+                    prize that had already gone. The way out is then Continue to the
+                    next stage, or Check another claimant for a tie. */}
+                {isPausedForValidation && !isGameCompleted && (
+                    isCurrentStageWon ? (
+                        <Card className={cn("flex flex-col gap-3 border-line-strong p-4 split:gap-2 split:p-3", !isController && "pointer-events-none")}>
+                            <div className="flex flex-col gap-1">
+                                <Kicker>Stage won</Kicker>
+                                <p className="text-base leading-[1.45]">
+                                    {currentStageName} has been won.
+                                    <span className="split:hidden">
+                                        {' '}Move on when the room is ready, or check another claimant if someone
+                                        else has the same win.
+                                    </span>
+                                </p>
+                            </div>
+                            <Button
+                                variant="primary"
+                                size="lg"
+                                block
+                                className="px-4 split:min-h-12"
+                                onClick={() => { void handleContinueAfterStageWon(); }}
+                                disabled={!isController || isAdvancing || isPausing}
+                            >
+                                {isAdvancing
+                                    ? 'Working…'
+                                    : hasNextStage && nextStageName ? `Continue to ${nextStageName}` : 'Finish this game'}
+                            </Button>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                block
+                                onClick={() => { void handleBeginClaimCheck(true); }}
+                                disabled={!isController || isPausing || isAdvancing}
+                            >
+                                {isPausing ? 'Starting…' : 'Check another claimant'}
+                            </Button>
+                        </Card>
+                    ) : (
+                        <Card className={cn("flex flex-col gap-3 border-line-strong p-4 split:gap-2 split:p-3", !isController && "pointer-events-none")}>
+                            <div className="flex flex-col gap-1">
+                                <Kicker>Paused for a claim check</Kicker>
+                                <p className="text-base leading-[1.45]">Calling is on hold until you resume.</p>
+                            </div>
+                            <Button
+                                variant="primary"
+                                size="lg"
+                                block
+                                className="px-4 split:min-h-12"
+                                onClick={handleResumeGame}
+                                disabled={!isController || isResuming}
+                            >
+                                {isResuming ? 'Resuming…' : 'Resume calling'}
+                            </Button>
+                            {/* Opened, the pad below is put away while paused, so the
+                                way back into the claim is here. */}
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                className="hidden split:inline-flex"
+                                onClick={() => { void handleBeginClaimCheck(false); }}
+                                disabled={isValidateButtonDisabled}
+                            >
+                                {isPausing ? 'Pausing…' : 'Check claim'}
+                            </Button>
+                        </Card>
+                    )
+                )}
+
+                {/* Control pad. A control that cannot be used stays on screen,
+                    dimmed, so the host can see it is there and why it is off. */}
+                <div className="flex flex-col gap-3 split:gap-2 split-stack:contents">
+                    <div className={cn("flex flex-col gap-3 split:gap-2", !isController && "pointer-events-none", isPausedForValidation && "split:hidden")}>
+                        <Button
+                            variant="primary"
+                            size="xl"
+                            className="split-wide:min-h-[68px] split-stack:flex-1"
+                            onClick={handleCallNextNumber}
+                            disabled={isNextNumberDisabled}
+                        >
+                            {(() => {
+                                const nextNumberLabel = isCallingNumber
+                                    ? 'Calling…'
+                                    : currentGameState.numbers_called_count >= 90
+                                        ? 'All numbers called'
+                                        : currentGameState.numbers_called_count === 0 ? 'Call the first number' : 'Next number';
+                                // Opened, the break strip is put away (see the top of the
+                                // return), so the disabled button says it. Folded keeps
+                                // today's label: a display:none span is left out of both
+                                // the text and the accessible name.
+                                return currentGameState.on_break && !isCallingNumber ? (
+                                    <>
+                                        <span className="split:hidden">{nextNumberLabel}</span>
+                                        <span className="hidden split:inline">On break · calling paused</span>
+                                    </>
+                                ) : nextNumberLabel;
+                            })()}
+                        </Button>
+
+                        <div className="grid grid-cols-2 gap-3 split:gap-2">
+                            <Button
+                                variant={currentGameState.on_break ? 'primary' : 'outline'}
+                                size="lg"
+                                className="min-h-[60px] px-3 split:min-h-14"
+                                onClick={handleToggleBreak}
+                                disabled={isBreakToggleDisabled}
+                            >
+                                {isTogglingBreak
+                                    ? (currentGameState.on_break ? 'Resuming…' : 'Starting break…')
+                                    : (currentGameState.on_break ? 'Resume session' : 'Take a break')}
+                            </Button>
+
+                            <Button
+                                variant="outline"
+                                size="lg"
+                                className="min-h-[60px] px-3 split:min-h-14"
+                                onClick={() => { void handleBeginClaimCheck(false); }}
+                                disabled={isValidateButtonDisabled}
+                            >
+                                {isPausing ? 'Pausing…' : 'Check claim'}
+                            </Button>
+                        </div>
+                    </div>
+
+                    {/* Secondary controls. Winners and prizes stays open to a host
+                        who is only watching, so it sits outside the locked block. */}
+                    <div className="flex flex-wrap justify-center gap-2 split:flex-nowrap split:justify-between split:gap-0 split-stack:col-span-2">
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            className="px-3.5 split:whitespace-nowrap split:px-2"
+                            onClick={handleOpenUndoModal}
+                            disabled={isVoidLastNumberDisabled}
+                        >
+                            <Undo2 aria-hidden="true" size={18} className="shrink-0" />
+                            Undo last call
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            className="px-3.5 split:whitespace-nowrap split:px-2"
+                            onClick={() => { setEndGameError(null); setShowEndGameModal(true); }}
+                            disabled={!isController || isGameNotInProgress || isGameCompleted}
+                        >
+                            <Flag aria-hidden="true" size={18} className="shrink-0" />
+                            End game
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            className="px-3.5 text-anchor-gold-bright split:whitespace-nowrap split:px-2"
+                            onClick={() => {
+                                setActionError(null);
+                                setShowSessionWinnersModal(true);
+                                // Pick up anything another device recorded. The list is
+                                // not live, so opening it is the moment to re-read it.
+                                void refreshWinnerLists();
+                            }}
+                        >
+                            <Trophy aria-hidden="true" size={18} className="shrink-0" />
+                            Winners &amp; prizes ({sessionWinners.length})
+                        </Button>
+                    </div>
+
+                    {/* Manual Snowball Win.
+
+                        Offered only while the jackpot window is genuinely open, and only
+                        during Full House. It used to be offered at any stage and at any
+                        call count, and it set p_force_snowball_jackpot, which skipped the
+                        window check inside record_winner_atomic entirely. So the button
+                        paid the full pot after the window had closed, on a stage that was
+                        not Full House, with nothing recording that it had been forced.
+
+                        The database now refuses to award the jackpot outside the window on
+                        this route as well. Hiding the button when it cannot legitimately
+                        be used is the other half: a control that silently records an
+                        ordinary win instead of the jackpot the host thought they were
+                        awarding would be worse than no control. */}
+                    {isSnowballGame && currentSnowballPot && isSnowballEligibilityStage && (
+                        <div className={cn("flex flex-col items-center gap-2 split:hidden", !isController && "pointer-events-none opacity-45")}>
+                            {isSnowballJackpotWindowOpen ? (
+                                manualSnowballButton
+                            ) : (
+                                <p className="max-w-sm text-center text-[13px] leading-snug text-anchor-sage">
+                                    The jackpot window has closed, so the jackpot cannot be awarded from this
+                                    screen. A Full House still records as a normal win.
+                                </p>
+                            )}
+                        </div>
+                    )}
+                </div>
+
+                {/* Recent calls, newest first: the ball on screen leads, with the
+                    bright border. The right edge fades where the row runs on. */}
+                <div className={cn("flex flex-col gap-2.5 split-wide:flex-row split-wide:items-center split-wide:[--host-chip:36px] split-stack:hidden", (isSnowballGame || isPausedForValidation) && "split:hidden")}>
+                    <div className="flex shrink-0 items-baseline justify-between">
+                        <Kicker>Recent calls</Kicker>
+                        <span className="text-[13px] font-medium text-anchor-sage split:hidden">Newest first</span>
+                    </div>
+                    {recentCalls.length === 0 ? (
+                        <p className="text-sm text-anchor-sage">No history yet</p>
+                    ) : (
+                        <div className="mask-linear-fade-right flex min-w-0 gap-2 overflow-x-auto pb-1 pr-9 split:pb-0">
+                            {recentCalls.map((num, i) => (
+                                <NumberChip
+                                    key={num}
+                                    number={num}
+                                    size="var(--host-chip, 52px)"
+                                    latest={i === 0}
+                                    className={i === 0 ? 'animate-fade-in' : undefined}
+                                />
+                            ))}
+                        </div>
+                    )}
+                </div>
+
+                {/* Winners this game */}
+                {currentWinners.length > 0 && (
+                    <Card className="flex flex-col split:hidden">
+                        <div className="flex items-baseline justify-between gap-3 border-b border-line-gold px-4 py-3.5">
+                            <h3 className="text-[22px] text-anchor-cream-text">Winners this game</h3>
+                            <span className="text-[13px] text-anchor-sage">Anonymous</span>
+                        </div>
+                        <div className="divide-y divide-line">
+                            {currentWinners.map(winner => {
+                                // X14: a voided win is not a prize owed. It used to
+                                // look like any other on this card, with a working
+                                // Give Prize button; set_winner_prize_given now
+                                // refuses it too.
+                                const isVoid = winner.is_void === true;
+                                // X22: the ordinary share plus the jackpot share.
+                                const totalLine = describeWinnerTotal(winnerTotalPence(winner));
+                                return (
+                                    <div key={winner.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
+                                        <div className="flex min-w-0 flex-col gap-0.5">
+                                            <Kicker className="text-[11px]">
+                                                {winner.stage}
+                                                {winner.call_count_at_win !== null ? ` · call ${winner.call_count_at_win}` : ''}
+                                            </Kicker>
+                                            <span className={cn("break-words text-lg font-semibold", isVoid && "line-through")}>
+                                                {winner.prize_description || 'No prize description'}
+                                            </span>
+                                            {totalLine && (
+                                                <span className="text-[13px] text-anchor-sage">{totalLine}</span>
+                                            )}
+                                        </div>
+                                        {isVoid ? (
+                                            <Badge variant="danger" className="shrink-0">Void</Badge>
+                                        ) : (
+                                            <PrizeGivenToggle
+                                                given={winner.prize_given || false}
+                                                label="Give prize"
+                                                onToggle={() => handleTogglePrize(winner.id, winner.prize_given || false)}
+                                                disabled={!canTogglePrize}
+                                            />
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </Card>
+                )}
+            </div>
+            )}
+
+            {/* The board pane. Nothing here folded: the numbers are in the sheet. */}
+            <section
+                aria-label={claimInPane ? 'Claimed numbers' : 'Called numbers'}
+                className="hidden split:flex split:min-h-0 split:min-w-0 split:flex-col split:gap-2 split:border-line-gold split:pb-[34px] split:pt-2.5 split-wide:border-l split-wide:px-3 split-stack:border-t split-stack:px-4"
+            >
+                {!claimInPane && currentGameState.numbers_called_count === 0 ? (
+                    <Card className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+                        <PreGameBriefing
+                            game={game}
+                            currentSnowballPot={currentSnowballPot}
+                            isFirstGameOfSession={isFirstGameOfSession}
+                        />
+                    </Card>
+                ) : (
+                    <>
+                        <div className="flex shrink-0 items-baseline justify-between gap-3">
+                            <Kicker>{claimInPane ? 'Tap the numbers read out' : 'Called numbers'}</Kicker>
+                            <span className="text-[13px] font-medium tabular-nums text-anchor-sage">{currentGameState.numbers_called_count} of 90</span>
+                        </div>
+                        <NumberBoard
+                            calledNumbers={calledNumberSet}
+                            lastCalled={currentNumber}
+                            selectedNumbers={claimInPane ? selectedNumbers : undefined}
+                            onToggle={claimInPane ? handleToggleNumber : undefined}
+                            isStarting={claimInPane && isClaimStarting}
+                            disabled={!isController || claimVerdict !== null || claimAttemptId === null}
+                        />
+                    </>
+                )}
+            </section>
+            </div>
+
+            {/* Claim sheet. Folded only: opened, the claim is in the control pane. */}
+            <Sheet
+                isOpen={showValidationModal && !claimInPane}
+                onClose={() => {
+                    if (!currentGameState.paused_for_validation) setShowValidationModal(false);
+                }}
+                showCloseButton={false}
+                title="Check claim"
+                size="tall"
+                bodyClassName="pb-3"
+                header={claimHeader}
+                footer={claimFooter}
+            >
+                {claimGrid}
             </Sheet>
 
             {/* Winners and prizes, across every game of the session. */}
@@ -2549,6 +2735,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                 onClose={() => setShowSessionWinnersModal(false)}
                 kicker={sessionName}
                 title="Winners & prizes"
+                className="fold-wide:ml-0 fold-wide:max-w-[475.5px]"
                 description="Mark each prize as given when it is handed over. Voiding clears a blocked undo."
             >
                 {/* Mark Given raises actionError, and this sheet covers the page
@@ -2619,7 +2806,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                 isOpen={voidWinnerTarget !== null}
                 onClose={handleCloseVoidWinner}
                 title="Void this winner"
-                className="max-w-md"
+                className={`max-w-md ${DIALOG_IN_LEFT_HALF}`}
                 footer={
                     <>
                         <Button variant="ghost" size="sm" onClick={handleCloseVoidWinner} disabled={isVoidingWinner}>
@@ -2668,7 +2855,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                 onClose={() => { if (!isSkipping) { setShowSkipConfirm(false); setSkipError(null); } }}
                 kicker={gameKicker}
                 title={`Skip ${skipStageName || 'this stage'} with no winner?`}
-                className="max-w-md"
+                className={`max-w-md ${DIALOG_IN_LEFT_HALF}`}
                 footer={
                     <>
                         <Button variant="ghost" size="sm" type="button" onClick={() => setShowSkipConfirm(false)} disabled={isSkipping}>
@@ -2707,7 +2894,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                 onClose={() => { if (!isEndingGame) { setShowEndGameModal(false); setEndGameError(null); } }}
                 kicker={gameKicker}
                 title="End this game now?"
-                className="max-w-md"
+                className={`max-w-md ${DIALOG_IN_LEFT_HALF}`}
                 footer={
                     <>
                         <Button variant="ghost" size="sm" type="button" onClick={() => setShowEndGameModal(false)} disabled={isEndingGame}>
@@ -2756,7 +2943,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                 onClose={handleCloseUndoModal}
                 kicker={gameKicker}
                 title="Undo last call"
-                className="max-w-md"
+                className={`max-w-md ${DIALOG_IN_LEFT_HALF}`}
                 footer={
                     <>
                         <Button variant="ghost" size="sm" onClick={handleCloseUndoModal} disabled={isVoiding}>
@@ -2811,6 +2998,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                 onClose={handleCloseRecordWinnerModal}
                 kicker={gameKicker}
                 title={`Winner: ${currentStageName || 'Stage'}`}
+                className={DIALOG_IN_LEFT_HALF}
                 footer={
                     <>
                         <Button variant="ghost" size="sm" onClick={handleCloseRecordWinnerModal} disabled={isRecordingWinner}>Cancel</Button>
@@ -2933,6 +3121,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                 onClose={handleClosePostWinAndStayPaused}
                 accent
                 title="Winner recorded"
+                className={DIALOG_IN_LEFT_HALF}
                 icon={
                     <div aria-hidden="true" className="grid h-16 w-16 place-items-center rounded-full bg-anchor-gold text-white shadow-gold">
                         <Check size={30} strokeWidth={3} />
@@ -3023,7 +3212,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                 onClose={handleCancelCashJackpotModal}
                 kicker="Next game"
                 title="Set cash jackpot"
-                className="max-w-md"
+                className={`max-w-md ${DIALOG_IN_LEFT_HALF}`}
                 footer={
                     <>
                         <Button
@@ -3078,6 +3267,7 @@ export default function GameControl({ sessionId, gameId, game, initialGameState,
                 onClose={handleCloseManualSnowballModal}
                 kicker={gameKicker}
                 title="Manual snowball award"
+                className={DIALOG_IN_LEFT_HALF}
                 footer={
                     <>
                         <Button

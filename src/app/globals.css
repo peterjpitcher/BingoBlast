@@ -6,6 +6,25 @@
 /* So Tailwind sees the classes the kit's components use. Relative to this file. */
 @source "../../node_modules/@anchor-nights/kit/src";
 
+/* The host's two-pane layout. split is either arrangement; split-wide is side
+   by side (an opened iPhone Duo held sideways, a tablet, a laptop); split-stack
+   is one above the other (the Duo opened and held upright). Folded phones and
+   ordinary phones held sideways match none of them. fold-wide is the opened Duo
+   sideways and nothing else.
+
+   The Duo's fold is 475.5px from the LEFT edge of the page held sideways and
+   475.5px from the BOTTOM edge held upright, in Safari and from the Home Screen
+   alike, so those edges are what the panes are measured from. Half the page
+   width is wrong from the Home Screen, where the page stops beside the strip. */
+@custom-variant split {
+  @media (min-width: 800px) and (min-height: 480px), (min-width: 640px) and (max-width: 799.98px) and (min-height: 760px) {
+    @slot;
+  }
+}
+@custom-variant split-wide (@media (min-width: 800px) and (min-height: 480px));
+@custom-variant split-stack (@media (min-width: 640px) and (max-width: 799.98px) and (min-height: 760px));
+@custom-variant fold-wide (@media (min-width: 860px) and (max-width: 960px) and (min-height: 480px));
+
 /* Cash Bingo's own additions to the kit's tokens. */
 @theme inline {
   /* The bingo ball's arrival: a short scale and fade, never a bounce. */

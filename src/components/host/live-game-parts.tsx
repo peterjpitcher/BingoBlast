@@ -19,7 +19,7 @@ export function StatusStrip({ icon: Icon, tone = 'gold', children }: StatusStrip
   return (
     <div
       className={cn(
-        'flex items-center justify-center gap-2.5 px-4 py-3 text-center text-sm font-bold uppercase tracking-[0.14em]',
+        'flex items-center justify-center gap-2.5 px-4 py-3 text-center text-sm font-bold uppercase tracking-[0.14em] split:shrink-0 split:py-1.5',
         tone === 'gold'
           ? 'bg-anchor-gold-bright text-anchor-charcoal'
           : 'border-b border-line-gold bg-anchor-green-raised text-anchor-cream-text',
@@ -77,20 +77,23 @@ interface VerdictPanelProps {
   title: string;
   /** Replaces the tick or cross disc, for a panel that leads with a number. */
   lead?: React.ReactNode;
-  children: React.ReactNode;
+  children?: React.ReactNode;
+  /** The buttons. Under the text, or beside it where the claim has the top half of an upright Duo. */
+  actions?: React.ReactNode;
 }
 
 /** The claim sheet's verdict: a tinted, bordered panel with a mark, a headline, then its text and actions. */
-export function VerdictPanel({ tone, title, lead, children }: VerdictPanelProps): React.ReactElement {
+export function VerdictPanel({ tone, title, lead, children, actions }: VerdictPanelProps): React.ReactElement {
   return (
     <div
       className={cn(
-        'mt-1 flex flex-col gap-2.5 rounded-card border px-4 py-3.5',
+        'mt-1 flex flex-col gap-2.5 rounded-card border px-4 py-3.5 split-wide:py-3 split-stack:mt-0 split-stack:grid split-stack:grid-cols-2 split-stack:items-center split-stack:gap-x-4 split-stack:py-2.5',
         tone === 'success'
           ? 'border-anchor-success-text bg-anchor-success-text/[0.12]'
           : 'border-anchor-danger bg-anchor-danger/[0.12]',
       )}
     >
+      <div className="contents split-stack:flex split-stack:min-w-0 split-stack:flex-col split-stack:gap-2">
       <div className="flex items-center gap-2.5">
         {lead ?? (
           <span
@@ -103,9 +106,11 @@ export function VerdictPanel({ tone, title, lead, children }: VerdictPanelProps)
             {tone === 'success' ? <Check size={18} strokeWidth={3} /> : <X size={18} strokeWidth={3} />}
           </span>
         )}
-        <h2 className="text-[26px] leading-[1.05] text-anchor-cream-text">{title}</h2>
+        <h2 className="text-[26px] leading-[1.05] text-anchor-cream-text split:text-[24px]">{title}</h2>
       </div>
       {children}
+      </div>
+      {actions ? <div className="contents split-stack:flex split-stack:min-w-0 split-stack:flex-col split-stack:gap-2">{actions}</div> : null}
     </div>
   );
 }
