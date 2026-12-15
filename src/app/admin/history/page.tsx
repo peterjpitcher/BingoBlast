@@ -7,6 +7,8 @@ import type { Database } from '@/types/database';
 import { formatShortDateTimeInLondon } from '@/lib/dates';
 import { describeWinnerTotal, formatPence, JACKPOT_NOT_RECORDED, totalPaidOutPence, winnerTotalPence } from '@/lib/money';
 import { readStaffProfile } from '@/lib/auth/staff-role';
+import { reportError } from '@/lib/report-error';
+import { LoadFailed } from '../load-failed';
 
 type WinnerWithRelations = Database['public']['Tables']['winners']['Row'] & {
   session: Pick<Database['public']['Tables']['sessions']['Row'], 'name' | 'start_date'> | null;
@@ -50,6 +52,31 @@ export default async function HistoryPage() {
     `)
     .order('created_at', { ascending: false });
 
+  // A failed read is not "no winners": the totals below would read £0.00 and
+  // "No winners recorded yet", on the one screen people reconcile the till
+  // against. Say so instead, and report it.
+  const heading = (
+    <div className="flex flex-col gap-1.5">
+      <Kicker>Admin</Kicker>
+      <h1 className="text-[44px] leading-none text-anchor-cream-text">Winners</h1>
+      <p className="max-w-[70ch] text-base text-anchor-sage">
+        Every win, every night. Voided wins are excluded from the total; a shared prize counts once.
+      </p>
+    </div>
+  );
+
+  if (error) {
+    await reportError({ scope: 'admin:winnersHistory' }, error);
+    return (
+      <>
+        {heading}
+        <Card>
+          <LoadFailed />
+        </Card>
+      </>
+    );
+  }
+
   const winners: WinnerWithRelations[] = (winnersRaw ?? []) as WinnerWithRelations[];
 
   // Totals the SHARES, never the amounts. On a tied stage the amount is the
@@ -61,20 +88,10 @@ export default async function HistoryPage() {
   // (X22): the jackpot used to be missing from this total altogether.
   const payout = totalPaidOutPence(winners.filter((w) => w.is_void !== true));
 
-  if (error) {
-      console.error("Error fetching history:", error);
-  }
-
   // The admin layout draws the header, the footer and the page container.
   return (
     <>
-      <div className="flex flex-col gap-1.5">
-        <Kicker>Admin</Kicker>
-        <h1 className="text-[44px] leading-none text-anchor-cream-text">Winners</h1>
-        <p className="max-w-[70ch] text-base text-anchor-sage">
-          Every win, every night. Voided wins are excluded from the total; a shared prize counts once.
-        </p>
-      </div>
+      {heading}
 
       <div
         className={cn(

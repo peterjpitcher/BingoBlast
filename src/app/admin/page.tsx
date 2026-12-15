@@ -47,11 +47,14 @@ export default async function AdminPage() {
     )
   }
 
-  // Fetch Sessions
-  const { data: sessions } = await supabase
+  // Fetch Sessions. A failed read is shown as a failure, never as "no sessions".
+  const { data: sessions, error: sessionsError } = await supabase
     .from('sessions')
     .select('*')
     .order('created_at', { ascending: false });
+  if (sessionsError) {
+    await reportError({ scope: 'admin:listSessions' }, sessionsError);
+  }
 
   // Paired pub TVs (spec S3.1): admin only. listTvDevices re-checks the
   // caller is an active admin and answers null otherwise or on an outage.
@@ -60,7 +63,7 @@ export default async function AdminPage() {
   // The header, the footer and the page container come from the admin layout.
   return (
     <>
-      <AdminDashboard sessions={sessions || []} />
+      <AdminDashboard sessions={sessions || []} loadFailed={sessionsError !== null} />
       {tvs === null ? (
         <p role="alert" className="text-[15px] text-anchor-danger-text">
           The paired TVs could not be loaded. Refresh to try again; if it keeps failing, check /admin/errors.
