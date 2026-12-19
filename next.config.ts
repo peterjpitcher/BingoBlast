@@ -3,6 +3,7 @@ import { buildIdFromEnv } from "@anchor-nights/kit/env";
 import { validateBuildEnv } from "./src/lib/env";
 import { EVENT_IMAGE_REMOTE_PATTERN } from "@anchor-nights/kit/events/image-host";
 import { securityHeaders } from "@anchor-nights/kit/auth/headers";
+import { readSentryLabels } from "./src/lib/sentry/settings";
 
 // Fails the build (and `next dev` start-up) with a message naming any missing or
 // malformed variable, rather than shipping and failing on a pub night.
@@ -23,6 +24,8 @@ const nextConfig: NextConfig = {
     // release (src/hooks/use-build-check.ts). 'dev' outside Vercel, which
     // never triggers a reload.
     NEXT_PUBLIC_BUILD_ID: buildIdFromEnv(),
+    // Built in so that the browser's error reports name the same deploy as the server's.
+    ...readSentryLabels(),
   },
   images: {
     // Event artwork from the management app's event-images bucket, and nothing

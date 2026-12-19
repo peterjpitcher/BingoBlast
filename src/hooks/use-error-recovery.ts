@@ -18,6 +18,7 @@ import {
   type ErrorHistory,
 } from '@/lib/error-recovery';
 import { logError } from '@/lib/log-error';
+import { reportBrowserError } from '@/lib/sentry/browser';
 
 /** After the connection comes back, the wait before a held-back reload. */
 const ONLINE_SETTLE_MS = 3_000;
@@ -55,6 +56,8 @@ export function useErrorRecovery(scope: string, error: unknown, retry: () => voi
     if (error !== lastCountedError || history === null) {
       lastCountedError = error;
       logError(scope, error);
+      // Never throws and never waits; does nothing without a DSN, offline, or for a dropped connection.
+      reportBrowserError(error, false);
       history = recordError(history, Date.now());
       writeHistory(history);
     }

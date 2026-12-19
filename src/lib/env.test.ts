@@ -26,6 +26,7 @@ const KEYS = [
   'NEXT_PUBLIC_QUIZ_NIGHT_URL',
   'NEXT_PUBLIC_MUSIC_BINGO_URL',
   'NEXT_PUBLIC_TASTING_NIGHT_URL',
+  'NEXT_PUBLIC_SENTRY_DSN',
 ] as const;
 
 // The sign-in variables (the kit's AUTH_ENV), all fake. Set in every test so
@@ -356,4 +357,16 @@ test('a Vercel preview builds without the sign-in variables (its sign-in fails c
   assert.equal(isAuthEnvRequired('preview'), false);
   assert.equal(isAuthEnvRequired('production'), true);
   assert.equal(isAuthEnvRequired('development'), true);
+});
+
+// --- Error tracking (Sentry) -------------------------------------------------
+
+test('a malformed or missing NEXT_PUBLIC_SENTRY_DSN never fails the build: it means off', () => {
+  process.env.VERCEL_ENV = 'production';
+  process.env.ANCHOR_API_KEY = VALID_KEY;
+  for (const value of [undefined, '', 'not a url', 'http://abc123@host/1', 'https://host/1']) {
+    if (value === undefined) delete process.env.NEXT_PUBLIC_SENTRY_DSN;
+    else process.env.NEXT_PUBLIC_SENTRY_DSN = value;
+    assert.doesNotThrow(() => validateBuildEnv(), String(value));
+  }
 });
