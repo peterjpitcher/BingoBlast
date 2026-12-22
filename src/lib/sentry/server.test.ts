@@ -17,6 +17,11 @@ const SESSION = '7ef7d8b8-6fe1-4d71-80c9-44a7c3e73ba1';
 const EMAIL = ['a.host', 'example.test'].join('@');
 const RECOVERY = ['/auth/confirm?token_hash', TOKEN].join('=');
 
+// Built from parts, because Sentry sends lines of this file beside each stack frame.
+const TAIL = ['(Use `node --trace-warnings ...`', 'to show where the warning was created)'].join(' ');
+const NOTICE = `(node:8) ${['ExperimentalWarning', 'vm.USE_MAIN_CONTEXT_DEFAULT_LOADER'].join(': ')} is an experimental feature and might change at any time\n${TAIL}`;
+const OTHER_NOTICE = `(node:8) ${['ExperimentalWarning', 'Fixture loading is experimental'].join(': ')}\n${TAIL}`;
+
 const realConsoleError = console.error;
 
 before(() => {
@@ -113,6 +118,16 @@ test('a host action saying no on purpose is not sent, and a real failure in the 
   logQuietly('[action:callNextNumber]', { message: 'deadlock detected' });
   await settle();
   assert.ok(caught.join('\n').includes('deadlock detected'));
+});
+
+test('the notice Node prints at start-up is not sent, and any other warning is', async () => {
+  logQuietly(NOTICE);
+  await settle();
+  assert.equal(caught.length, 0, caught.join('\n').slice(0, 400));
+
+  logQuietly(OTHER_NOTICE);
+  await settle();
+  assert.ok(caught.join('\n').includes('Fixture loading'));
 });
 
 test('a direct console.error with no scope shape is still sent, scrubbed', async () => {

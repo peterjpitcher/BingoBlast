@@ -2,12 +2,13 @@
 // they would use the month's allowance and hide the one that matters. Each is still in the server's own
 // log (Vercel keeps it) and, for a browser, is a state the person can see on the screen.
 //
-// Two kinds:
+// Three kinds:
 //   - a browser that has lost its connection, or a realtime channel that dropped and is reconnecting:
 //     phones in a pub with poor signal do this all night, and the report of it could not be sent anyway;
 //   - the host actions saying no on purpose: a second host taking over, a tap that came too soon, a claim
 //     already checked. src/app/host/actions.ts logs each as a failure line, and says in its own comments
-//     that they are guards doing their job several times a night.
+//     that they are guards doing their job several times a night;
+//   - Node's own notice when a server function starts from cold (see isStartUpNotice).
 
 // What a dropped connection says, in each browser's words, what Supabase's realtime client says, and a page's
 // own script that could not be fetched on a weak signal (a stale release is handled by the build check,
@@ -141,4 +142,24 @@ export function isRefusalMessage(message: string): boolean {
   const text = message.trim();
   if (REFUSAL_WORDS.test(text) || REFUSAL_WORDINGS.has(text)) return true;
   return REFUSAL_KEYS.has(text.split(':')[0] ?? '');
+}
+
+// Node 22 writes this to stderr when a Vercel function starts from cold, so the console capture reports
+// it as an error. Nothing is wrong. Only this exact notice, and only from the console capture on the
+// server: any other warning, and the same words thrown or reported another way, are still sent.
+const LOADER_NOTICE =
+  /^\(node:\d+\) ExperimentalWarning: vm\.USE_MAIN_CONTEXT_DEFAULT_LOADER is an experimental feature and might change at any time(?:\n|$)/;
+
+/** The parts of a Sentry event read here. Spelled out so this file, which browsers load, imports no Sentry. */
+interface ReportedEvent {
+  platform?: string;
+  message?: string;
+  exception?: { values?: { value?: string; mechanism?: { type?: string } }[] };
+}
+
+/** True for Node's start-up loader notice, which is not sent: see above. */
+export function isStartUpNotice(event: ReportedEvent): boolean {
+  const first = event.exception?.values?.[0];
+  if (event.platform !== 'node' || first?.mechanism?.type !== 'auto.core.capture_console') return false;
+  return [event.message, first.value].some((text) => text !== undefined && LOADER_NOTICE.test(text));
 }
