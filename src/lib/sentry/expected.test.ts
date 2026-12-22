@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isConnectionFault, isRefusalMessage } from './expected';
+import { isConnectionFault, isRefusalMessage, isStartUpNotice } from './expected';
 
 test('a dropped connection is a connection fault, in every browser\'s words', () => {
   const faults: unknown[] = [
@@ -63,4 +63,35 @@ test('a fault nobody expected is not a refusal', () => {
   ]) {
     assert.equal(isRefusalMessage(message), false, message);
   }
+});
+
+const TAIL = ['(Use `node --trace-warnings ...`', 'to show where the warning was created)'].join(' ');
+const NOTICE = `(node:8) ${['ExperimentalWarning', 'vm.USE_MAIN_CONTEXT_DEFAULT_LOADER'].join(': ')} is an experimental feature and might change at any time\n${TAIL}`;
+const OTHER_NOTICE = `(node:8) ${['ExperimentalWarning', 'Fixture loading is experimental'].join(': ')}\n${TAIL}`;
+const fromConsole = { type: 'auto.core.capture_console', handled: true };
+const inMessage = (text: string, mechanism = fromConsole) => ({
+  type: undefined,
+  platform: 'node',
+  message: text,
+  exception: { values: [{ mechanism }] },
+});
+const inException = (text: string, mechanism = fromConsole) => ({
+  type: undefined,
+  platform: 'node',
+  exception: { values: [{ value: text, mechanism }] },
+});
+
+test('Node\'s start-up loader notice from console capture is not sent, in the message or the exception value', () => {
+  assert.equal(isStartUpNotice(inMessage(NOTICE)), true);
+  assert.equal(isStartUpNotice(inException(NOTICE)), true);
+});
+
+test('another ExperimentalWarning is still sent', () => {
+  assert.equal(isStartUpNotice(inMessage(OTHER_NOTICE)), false);
+  assert.equal(isStartUpNotice(inException(OTHER_NOTICE)), false);
+});
+
+test('the same notice that did not come from console capture is still sent', () => {
+  assert.equal(isStartUpNotice(inException(NOTICE, { type: 'auto.node.onuncaughtexception', handled: false })), false);
+  assert.equal(isStartUpNotice({ platform: 'node', message: NOTICE }), false);
 });

@@ -2,7 +2,7 @@
 import * as Sentry from '@sentry/nextjs';
 import type { ErrorEvent } from '@sentry/nextjs';
 import { after } from 'next/server';
-import { isRefusalMessage } from './expected';
+import { isRefusalMessage, isStartUpNotice } from './expected';
 import { sentryOptions } from './options';
 
 const FLUSH_MS = 2_000;
@@ -89,7 +89,7 @@ export function startServerReporting(overrides: Partial<Sentry.NodeOptions> = {}
   Sentry.init({
     ...options,
     beforeSend(event) {
-      if (isExpectedLine(event)) return null;
+      if (isStartUpNotice(event) || isExpectedLine(event)) return null;
       const kept = options.beforeSend(nameLoggedError(event));
       // Here, so that a direct console.error and a thrown error are both sent in time.
       if (kept) sendAfterAnswering();
