@@ -84,7 +84,7 @@
 - **Live screens.** The TV and phone end-of-night screens were viewed at 1920x1080 and 375x812.
 - **Live events feed** (website public proxy): 10 upcoming events, all with square and 16:9 images hosted on `tfcasgxopxegwrabvwat.supabase.co`. Slugs are up to 75 characters, and the next `bingo-night` is 18 November. Music Bingo uses the category `music-bingo`.
 - **Review QR.** It decodes to `https://l.the-anchor.pub/cvf4k7`, which redirects (307) to the management feedback page with `utm_source=in_game_screen`. The reviewer confirmed that the short link has no expiry.
-- **Management feedback page** (`OJ-AnchorManagementTools/src/app/(feedback)/feedback/page.tsx`): "I enjoyed my visit" links to Google, and "It could have been better" goes to a private form.
+- **Management feedback page** (`theAnchor/anchorManagementTools/src/app/(feedback)/feedback/page.tsx`): "I enjoyed my visit" links to Google, and "It could have been better" goes to a private form.
 - **Tooling.** `npm run lint` and `npm run typecheck` pass. `npm test` and `npm run test:utc` both run 126 tests: 125 pass and 1 is skipped (it needs `SUPABASE_DB_URL`).
 - **External sources.** Gambling Commission guidance and Google's review policy were read at source (links in section 9).
 
@@ -425,7 +425,7 @@ The route sends no labels. Clients work out "Tonight", "Tomorrow" or "Fri 16 Oct
 - The QR is generated in the app (`QRCodeSVG`, level M), at least half the screen height.
 - **Copy:** "Enjoyed tonight? Tell us how we did" and "Scan to leave feedback". There is no incentive, no rating request and no pressure.
 - **Gating.** The review slide and the phone button render only when `NEXT_PUBLIC_REVIEW_INVITE_ENABLED=true`. It is set once the management feedback page offers the Google review to every visitor.
-- **The management change** is written up in `OJ-AnchorManagementTools/tasks/spec-2026-10-01-neutral-feedback-page.md`. It gives one page with two equal options, "Leave a Google review" and "Send us private feedback", with no sentiment pre-filter. The short link needs no change.
+- **The management change** is written up in `theAnchor/anchorManagementTools/tasks/spec-2026-10-01-neutral-feedback-page.md`. It gives one page with two equal options, "Leave a Google review" and "Send us private feedback", with no sentiment pre-filter. The short link needs no change.
 - **Release check:** follow the short link through both options and confirm that every visitor is offered the public review.
 
 ### 5.7 Readable text (request 4, D3)

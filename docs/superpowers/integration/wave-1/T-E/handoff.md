@@ -1,7 +1,7 @@
 # T-E Handoff — Live Stage Validation in announceWin and recordWinner
 
 ## Status
-Complete. All four edits applied to `/Users/peterpitcher/Cursor/OJ-CashBingo/src/app/host/actions.ts`.
+Complete. All four edits applied to `/Users/peterpitcher/Cursor/anchorNights/cashBingo/src/app/host/actions.ts`.
 
 ## Edits applied
 1. **`announceWin()`** — added live-stage validation: fetches `game_states.current_stage_index`/`status` and `games.type`/`stage_sequence`, rejects when game not in progress, when stage is not configured, when `stage` mismatches `stage_sequence[current_stage_index]`, and when 'snowball' is used outside a snowball-type game's Full House stage.
@@ -22,7 +22,7 @@ Complete. All four edits applied to `/Users/peterpitcher/Cursor/OJ-CashBingo/src
 - [x] `void callCountAtWin;` present at line 1126 to silence the now-unused-parameter warning.
 
 ## grep counts
-- `grep -c "from('games')" /Users/peterpitcher/Cursor/OJ-CashBingo/src/app/host/actions.ts` → **11**
+- `grep -c "from('games')" /Users/peterpitcher/Cursor/anchorNights/cashBingo/src/app/host/actions.ts` → **11**
 
 ## Constraints honoured
 - Only `src/app/host/actions.ts` was modified.

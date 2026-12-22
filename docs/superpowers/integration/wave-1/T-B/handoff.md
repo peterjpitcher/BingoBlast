@@ -4,7 +4,7 @@
 Added a 3-second polling fallback to the player UI that refreshes session, active game, game state, and prize text. Implementation is void-safe: the new effect contains NO monotonic count guard, so reductions in `numbers_called_count` (caused by host voiding a call) are applied directly to UI state.
 
 ## File modified
-- `/Users/peterpitcher/Cursor/OJ-CashBingo/src/app/player/[sessionId]/player-ui.tsx`
+- `/Users/peterpitcher/Cursor/anchorNights/cashBingo/src/app/player/[sessionId]/player-ui.tsx`
 
 ## Lines added
 - Line 27: `const POLL_INTERVAL_MS = 3000;` constant declared between the `PlayerUIProps` interface and the `PlayerUI` function.
