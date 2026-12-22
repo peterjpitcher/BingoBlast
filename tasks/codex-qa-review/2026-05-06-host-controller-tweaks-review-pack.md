@@ -2,7 +2,7 @@
 
 **Generated:** 2026-05-06
 **Mode:** C (A=Adversarial / B=Code / C=Spec Compliance)
-**Project root:** `/Users/peterpitcher/Cursor/OJ-CashBingo`
+**Project root:** `/Users/peterpitcher/Cursor/anchorNights/cashBingo`
 **Base ref:** `HEAD`
 **HEAD:** `786eacd`
 **Diff range:** `HEAD`
@@ -31,7 +31,7 @@ Spec proposes UI tweaks to host controller: remove call-delay hint, move nicknam
 
 ## Spec
 
-Source: `/Users/peterpitcher/Cursor/OJ-CashBingo/tasks/host-controller-tweaks/SPEC.md`
+Source: `/Users/peterpitcher/Cursor/anchorNights/cashBingo/tasks/host-controller-tweaks/SPEC.md`
 
 ```markdown
 # Host Controller — Pre-Game Briefing & Layout Tightening

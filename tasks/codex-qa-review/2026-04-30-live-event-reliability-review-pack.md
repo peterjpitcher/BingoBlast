@@ -2,7 +2,7 @@
 
 **Generated:** 2026-04-30
 **Mode:** B (A=Adversarial / B=Code / C=Spec Compliance)
-**Project root:** `/Users/peterpitcher/Cursor/OJ-CashBingo`
+**Project root:** `/Users/peterpitcher/Cursor/anchorNights/cashBingo`
 **Base ref:** `ea505e1`
 **HEAD:** `c5cffbe`
 **Diff range:** `ea505e1...HEAD`

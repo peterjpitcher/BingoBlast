@@ -1,7 +1,7 @@
 # T-C Handoff: Tighten Display Polling Fallback (Void-Safe, 3s)
 
 ## Owner
-Edits scoped to `/Users/peterpitcher/Cursor/OJ-CashBingo/src/app/display/[sessionId]/display-ui.tsx` only.
+Edits scoped to `/Users/peterpitcher/Cursor/anchorNights/cashBingo/src/app/display/[sessionId]/display-ui.tsx` only.
 
 ## Edits made
 

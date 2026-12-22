@@ -2,7 +2,7 @@
 
 **Generated:** 2026-05-07
 **Mode:** C (A=Adversarial / B=Code / C=Spec Compliance)
-**Project root:** `/Users/peterpitcher/Cursor/OJ-CashBingo`
+**Project root:** `/Users/peterpitcher/Cursor/anchorNights/cashBingo`
 **Base ref:** `HEAD`
 **HEAD:** `786eacd`
 **Diff range:** `HEAD`
@@ -44,7 +44,7 @@ Implementation review. Verify the code actually delivers what SPEC.md promises. 
 
 ## Spec
 
-Source: `/Users/peterpitcher/Cursor/OJ-CashBingo/tasks/host-controller-tweaks/SPEC.md`
+Source: `/Users/peterpitcher/Cursor/anchorNights/cashBingo/tasks/host-controller-tweaks/SPEC.md`
 
 ```markdown
 # Host Controller — Pre-Game Briefing & Layout Tightening
