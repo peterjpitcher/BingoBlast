@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 import { buildIdFromEnv } from "@anchor-nights/kit/env";
 import { validateBuildEnv } from "./src/lib/env";
-import { EVENT_IMAGE_REMOTE_PATTERN } from "@anchor-nights/kit/events/image-host";
+import { eventImageRemotePatterns } from "@anchor-nights/kit/events/image-host";
 import { securityHeaders } from "@anchor-nights/kit/auth/headers";
 import { readSentryLabels } from "./src/lib/sentry/settings";
 
@@ -28,10 +28,11 @@ const nextConfig: NextConfig = {
     ...readSentryLabels(),
   },
   images: {
-    // Event artwork from the management app's event-images bucket, and nothing
-    // else. The kit's events feed drops any image URL outside this pattern
+    // Event artwork from the management app's event-images bucket and any place
+    // in EVENT_IMAGE_BASE_URLS, and nothing else. The kit's events feed drops
+    // any image URL outside these patterns
     // (@anchor-nights/kit/events/image-host), so the optimiser never refuses one.
-    remotePatterns: [EVENT_IMAGE_REMOTE_PATTERN],
+    remotePatterns: eventImageRemotePatterns(),
   },
   // The auth standard's security headers on every response (section 3). The
   // CSP is Report-Only for now; move to cspMode: "enforce" after two weeks of
